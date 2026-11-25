@@ -1,5 +1,6 @@
 package id.osprey.iamservice.adapter.rest;
 
+import id.osprey.iamservice.application.maintenance.MaintenanceState;
 import id.osprey.iamservice.domain.security.PasswordEncoder;
 import id.osprey.iamservice.domain.user.Role;
 import id.osprey.iamservice.domain.user.RoleRepository;
@@ -90,6 +91,9 @@ class AuditChainVerificationIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private MaintenanceState maintenanceState;
+
     private Long adminId;
     private String adminToken;
     private String auditorToken;
@@ -97,6 +101,10 @@ class AuditChainVerificationIntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        // Freeze must be OFF so /verify can run; CR-MAINT-001 guard would reject
+        // every audit-logs request otherwise.
+        maintenanceState.disable();
+
         // Rantai dimulai dari keadaan kosong supaya jumlah entri yang
         // diperiksa bisa dibandingkan dengan isi tabel tanpa sisa tes lain.
         jdbcTemplate.update("delete from audit_logs");
@@ -208,6 +216,51 @@ class AuditChainVerificationIntegrationTest {
                 .andExpect(jsonPath("$.valid").value(false))
                 .andExpect(jsonPath("$.firstBrokenEntryId").value(changedId))
                 .andExpect(jsonPath("$.reason").value("HASH_MISMATCH"));
+    }
+
+    @Test
+    void freezeOn_verifyReturns503() throws Exception {
+        maintenanceState.enable("ops-1", "cr2-hash-backfill");
+        try {
+            mockMvc.perform(get("/v1/audit-logs/verify")
+                            .header("Authorization", "Bearer " + opsToken)
+                            .header("X-Organization-ID", "org-default"))
+                    .andExpect(status().isServiceUnavailable());
+        } finally {
+            maintenanceState.disable();
+        }
+    }
+
+    @Test
+    void freezeOff_verifyReturnsValidTrue() throws Exception {
+        maintenanceState.disable();
+        long before = countAuditLogs();
+        insertLog("VERIFY_FREEZE_OFF");
+
+        mockMvc.perform(get("/v1/audit-logs/verify")
+                        .header("Authorization", "Bearer " + opsToken)
+                        .header("X-Organization-ID", "org-default"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(true))
+                .andExpect(jsonPath("$.checkedEntries").value((int) (before + 1)));
+    }
+
+    @Test
+    void legacyRowWithoutRequestId_isHashedWithEmptyString() throws Exception {
+        // Simulate a historical row migrated by V13 backfill: request_id NULL,
+        // hashed with empty string. Verification must still report valid.
+        long before = countAuditLogs();
+        jdbcTemplate.update(
+                "insert into audit_logs (actor_user_id, action, details, tenant_id, request_id) "
+                        + "values (?, ?, ?, ?, null)",
+                adminId, "VERIFY_LEGACY", "legacy-row", TENANT_ID);
+
+        mockMvc.perform(get("/v1/audit-logs/verify")
+                        .header("Authorization", "Bearer " + opsToken)
+                        .header("X-Organization-ID", "org-default"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(true))
+                .andExpect(jsonPath("$.checkedEntries").value((int) (before + 1)));
     }
 
     @Test

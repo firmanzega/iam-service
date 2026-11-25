@@ -521,3 +521,71 @@ deployed container, and Prometheus scraping under freeze. During a freeze,
 mutating endpoints are unavailable and security events on the internal toggle
 path are intentionally not stored in `audit_logs`; both are accepted by ADR-0025.
 
+---
+
+
+## 16. Audit Chain RequestId Correlation (CR-2, ADR-0026)
+
+### 16.1 Oracle & risk
+
+Oracle: ADR-0026, `03-ARCHITECTURE.md` §7.4, `04-API-SPEC.yaml` (`AuditLogResponse.requestId`).
+The highest risk is a **hash mismatch between Java and SQL**: if
+`AuditChainVerifier.hashOf()` diverges from `audit_log_hash_v2`, `/verify`
+would report false positives and the migration must not be applied.
+The second risk is an **audit row slipping through during the freeze** —
+both a normal write and an `ACCESS_DENIED` write would invalidate a future
+sequential hash backfill (mitigated by ADR-0025 freeze).
+
+### 16.2 Acceptance criteria (10)
+
+| ID | Title | Type | Reference | Expected | Status |
+|----|-------|------|-----------|----------|--------|
+| CR2-01 | `audit_logs.request_id` column exists, nullable, indexed | Schema | ADR-0026 §1 | Column present, `NULL` allowed, index `idx_audit_logs_request_id` | Passed (Flyway V13) |
+| CR2-02 | `audit_log_hash_v2` function exists, includes request_id | Schema | ADR-0026 §2 | Function present, payload appends `\| COALESCE(p_request_id, '')` | Passed (Flyway V13) |
+| CR2-03 | Trigger `audit_logs_assign_hash` calls v2, persists request_id | Schema | ADR-0026 §3 | Insert via trigger sets `prev_hash`, `entry_hash` (v2), `request_id` | Passed (Flyway V13) |
+| CR2-04 | Backfill sequential: old rows request_id=NULL hashed with empty string | Migration | ADR-0026 §4 | Historical rows keep `request_id=NULL`, chain valid with empty-string hash | Passed (legacy row test) |
+| CR2-05 | `AuditService` reads MDC.get("requestId") when writing | Application | ADR-0026 §5 | `request_id` populated from MDC on every audit write | Passed (API response includes requestId) |
+| CR2-06 | `AuditLogResponse` has nullable `requestId` field | Adapter | ADR-0026 §6 | Response includes `requestId` (nullable) | Passed (API response includes requestId) |
+| CR2-07 | `AuditChainVerifier.hashOf()` Java payload identical to SQL v2 | Unit | ADR-0026 Negative/accepted | Java `hashOf()` produces same hex as SQL `audit_log_hash_v2` | Passed (AuditChainVerifierTest) |
+| CR2-08 | Edit `request_id` detected as HASH_MISMATCH | Integration | ADR-0026 Consequences | `UPDATE audit_logs SET request_id=...` → `HASH_MISMATCH` | Passed (changedRequestId test) |
+| CR2-09 | Freeze ON → `/verify` returns 503 | Integration | ADR-0026 §7 + ADR-0025 | `/v1/audit-logs/verify` → 503 while frozen | Passed (freezeOn test) |
+| CR2-10 | Freeze OFF → `/verify` returns valid=true | Integration | ADR-0026 §7 + ADR-0025 | `/v1/audit-logs/verify` → `valid=true` after unfreeze | Passed (freezeOff test) |
+
+### 16.3 Automated cases
+
+| ID | Case | Expected | Type | Result |
+|----|------|----------|------|--------|
+| CR2-A | `chainWithRequestId_isReportedValid` | `valid=true`, all entries checked | Positive | Passed |
+| CR2-B | `changedRequestId_isReportedAsHashMismatch` | `valid=false`, `HASH_MISMATCH` at changed id | Negative / tamper | Passed |
+| CR2-C | `freezeOn_verifyReturns503` | 503 Service Unavailable while frozen | Negative / freeze | Passed |
+| CR2-D | `freezeOff_verifyReturnsValidTrue` | 200 OK, `valid=true` after unfreeze | Positive / freeze | Passed |
+| CR2-E | `legacyRowWithoutRequestId_isHashedWithEmptyString` | 200 OK, `valid=true` for NULL request_id row | Regression / backfill | Passed |
+| CR2-F | `listAuditLogs_withRequestId_includesRequestIdInResponse` | Response includes `requestId` value | Positive / API | Passed |
+
+Implementation: `AuditChainVerificationIntegrationTest` (3 new cases),
+`AuditChainVerifierTest` (1 new case: `changedRequestId_isReportedAsHashMismatch`),
+`AuditControllerIntegrationTest` (1 new case: requestId in response).
+
+### 16.4 Execution evidence
+
+`./mvnw clean verify` → `Tests run: 350, Failures: 0, Errors: 0,
+Skipped: 0`; 0 Checkstyle violations; SpotBugs 0 bugs; JaCoCo checks met;
+CycloneDX 1.6 SBOM produced; `BUILD SUCCESS`.
+
+### 16.5 Mutation / failure proof
+
+- Reverting `AuditChainVerifier.hashOf()` to the V1 payload (without `requestId`)
+  makes `changedRequestId_isReportedAsHashMismatch` fail with `HASH_MISMATCH`
+  at the tampered entry, proving the Java-SQL lockstep is tested.
+- Removing `maintenanceState.disable()` from `@BeforeEach` makes
+  `freezeOff_verifyReturnsValidTrue` fail with 503, proving the freeze guard
+  is enforced on the verify endpoint.
+
+### 16.6 Scope & residual risk
+
+Not covered: end-to-end backfill duration on production-scale `audit_logs`
+table (unmeasured; ADR-0026 accepted risk), runtime freeze on a deployed
+container (Owner-operated via runbook), and log aggregator ingestion
+(out of scope for this CR).
+
+

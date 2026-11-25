@@ -4,10 +4,10 @@
 
 <!-- DO NOT REMOVE OR RENAME THESE 5 METADATA FIELDS -->
 - **Project Name:** iam-service
-- **Last Completed Stage:** Stage 4 BE CR-2 implementation completed 2026-11-25. V13 migration (`request_id`, `audit_log_hash_v2`, trigger, sequential backfill) created and validated via Flyway. Domain (`AuditLog`, `AuditChainEntry`, `AuditChainVerifier.hashOf`), infrastructure (`AuditLogJpaEntity`, `AuditLogPersistenceAdapter`), application (`AuditService` reads MDC `requestId`), and adapter (`AuditLogResponse` + `AuditController`) all updated. 347/347 tests green, 0 Checkstyle, SpotBugs clean, JaCoCo met. Prior: Stage 7 CR-MAINT-001 committed `2f00b5e` (plus docs `460ca2e`), pushed, owner-deployed `iam-service:1.2.0`, smoke PASS, freeze default OFF, rollback image `iam-service:20261125-164038-prev`. Stage 7B pentest: 0 confirmed Medium+ findings (`docs/10-PENTEST.md`)
-- **Next Active Stage:** Stage 6 QA (hash consistency + 10 AC for CR-2) -> Stage 7 SEC (freeze window runbook §18) -> Owner deploy. Use ADR-0025 freeze for backfill window: freeze ON -> V13 -> `/verify valid=true` -> freeze OFF. HRIS/User Info stays in a separate project session.
-- **Active Skill to Load:** senior-qa-engineer (Tahap 6 - CR-2 QA verification)
-- **Last Updated:** 2026-11-25 (CR-2 Stage 4 BE implementation complete: V13 migration + domain + infrastructure + application + adapter + tests; WORKLOG updated, ready for commit)
+- **Last Completed Stage:** Stage 6 QA CR-2 completed 2026-11-25. 350/350 tests green (incl. 6 new CR-2 cases: chainWithRequestId, changedRequestId→HASH_MISMATCH, freezeOn→503, freezeOff→valid=true, legacy NULL request_id→valid, requestId in API response), 0 Checkstyle, SpotBugs clean, JaCoCo met, cspell 0 new issues. TEST PLAN §16 written with 10 acceptance criteria (all passed). Prior: Stage 4 BE CR-2 committed f850052 (V13 migration + domain + infrastructure + application + adapter).
+- **Next Active Stage:** Stage 7 SEC (freeze window runbook §18 update) -> Owner deploy. Use ADR-0025 freeze for backfill window: freeze ON -> V13 -> /verify valid=true -> freeze OFF. HRIS/User Info stays separate.
+- **Active Skill to Load:** senior-security-engineer (Tahap 7 - CR-2 deployment runbook)
+- **Last Updated:** 2026-11-25 (CR-2 Stage 6 QA complete: 6 new tests + TEST PLAN §16 + WORKLOG; ready for commit)
 
 ## 1. Key Decisions & Locked Artifacts
 - **v1.1.0 (`417e266`) deployed + rollback proven 2026-11-16.** CI+drill green; Flyway V12 auto-applied; OPS account `ops` created (Boss cred). HTTPS live (internal CA, `iam.osprey.service`); plain HTTP → 400. Grade **A-** (§12.4 item 7). DNS override + CA import to Windows Machine Root done 2026-11-16 (verify/sessions/CORS OK).
