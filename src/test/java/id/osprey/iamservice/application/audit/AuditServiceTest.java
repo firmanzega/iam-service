@@ -88,7 +88,7 @@ class AuditServiceTest {
     void verifyChain_withChangedEntry_returnsFirstBrokenEntryAndReason() {
         AuditChainEntry tampered = new AuditChainEntry(
                 7L, 3L, "USER_UPDATED", null, "diubah setelah hash",
-                Instant.parse("2026-01-01T10:00:00Z"), null, "hash-yang-tidak-cocok");
+                Instant.parse("2026-01-01T10:00:00Z"), null, "hash-yang-tidak-cocok", null);
         when(auditLogRepository.findAllForChainVerification()).thenReturn(List.of(tampered));
 
         AuditChainVerification result = auditService.verifyChain();

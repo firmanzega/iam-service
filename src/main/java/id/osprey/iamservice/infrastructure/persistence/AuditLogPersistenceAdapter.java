@@ -26,7 +26,7 @@ public class AuditLogPersistenceAdapter implements AuditLogRepository {
     public AuditLog save(AuditLog auditLog) {
         AuditLogJpaEntity entity = new AuditLogJpaEntity(
                 auditLog.getActorUserId(), auditLog.getTenantId(), auditLog.getAction(),
-                auditLog.getTargetUserId(), auditLog.getDetails());
+                auditLog.getTargetUserId(), auditLog.getDetails(), auditLog.getRequestId());
 
         return repository.save(entity).toDomain();
     }

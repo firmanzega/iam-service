@@ -50,16 +50,28 @@ public class AuditLogJpaEntity {
     @Column(name = "entry_hash", nullable = false, insertable = false, updatable = false)
     private String entryHash;
 
+    // Kolom ini diisi oleh aplikasi lewat MDC requestId, dan oleh trigger
+    // database saat insert. insertable = true karena aplikasi menulis nilai
+    // sendiri (tidak hanya trigger).
+    @Column(name = "request_id")
+    private String requestId;
+
     protected AuditLogJpaEntity() {
     }
 
     public AuditLogJpaEntity(Long actorUserId, Long tenantId, String action, Long targetUserId,
                              String details) {
+        this(actorUserId, tenantId, action, targetUserId, details, null);
+    }
+
+    public AuditLogJpaEntity(Long actorUserId, Long tenantId, String action, Long targetUserId,
+                             String details, String requestId) {
         this.actorUserId = actorUserId;
         this.tenantId = tenantId;
         this.action = action;
         this.targetUserId = targetUserId;
         this.details = details;
+        this.requestId = requestId;
     }
 
     @PrePersist
@@ -71,14 +83,24 @@ public class AuditLogJpaEntity {
      * Mengubah entitas database menjadi objek domain.
      */
     public AuditLog toDomain() {
-        return new AuditLog(id, tenantId, actorUserId, action, targetUserId, details, createdAt);
+        return new AuditLog(id, tenantId, actorUserId, action, targetUserId, details, createdAt, requestId);
     }
 
     /**
      * Mengubah entitas menjadi mata rantai untuk pemeriksaan keutuhan.
      */
     public AuditChainEntry toChainEntry() {
-        return new AuditChainEntry(id, actorUserId, action, targetUserId, details, createdAt, prevHash, entryHash);
+        return new AuditChainEntry(
+                id, actorUserId, action, targetUserId, details, createdAt,
+                prevHash, entryHash, requestId);
+    }
+
+    public String getRequestId() {
+        return requestId;
+    }
+
+    public void setRequestId(String requestId) {
+        this.requestId = requestId;
     }
 
     public Long getId() {

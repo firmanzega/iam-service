@@ -1347,6 +1347,11 @@ components:
         createdAt:
           type: string
           format: date-time
+        requestId:
+          type: string
+          nullable: true
+          maxLength: 36
+          description: Correlation id from MDC, shared with the structured console log of the same request. Null for historical rows created before ADR-0026.
     AuditLogPage:
       type: object
       required: [content, page]

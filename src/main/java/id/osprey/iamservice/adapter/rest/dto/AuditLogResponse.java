@@ -11,6 +11,7 @@ import java.time.Instant;
  * @param targetUserId objek yang diubah, null bila tidak ada
  * @param details keterangan tambahan dalam bentuk teks
  * @param createdAt waktu pencatatan
+ * @param requestId ID korelasi permintaan HTTP dari MDC, nullable
  */
 public record AuditLogResponse(
         Long id,
@@ -18,7 +19,8 @@ public record AuditLogResponse(
         String action,
         Long targetUserId,
         String details,
-        Instant createdAt) {
+        Instant createdAt,
+        String requestId) {
 
     public static AuditLogResponse from(AuditLog auditLog) {
         return new AuditLogResponse(
@@ -27,6 +29,7 @@ public record AuditLogResponse(
                 auditLog.getAction(),
                 auditLog.getTargetUserId(),
                 auditLog.getDetails(),
-                auditLog.getCreatedAt());
+                auditLog.getCreatedAt(),
+                auditLog.getRequestId());
     }
 }

@@ -125,6 +125,18 @@ class AuditControllerIntegrationTest {
     }
 
     @Test
+    void listAuditLogs_withRequestId_includesRequestIdInResponse() throws Exception {
+        Long logId = insertLogWithRequestId(PREFIX + "with-req", "req-123");
+
+        mockMvc.perform(get("/v1/audit-logs")
+                        .param("size", "3")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .header("X-Organization-ID", "org-default"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[?(@.id == " + logId + ")].requestId").value("req-123"));
+    }
+
+    @Test
     void listAuditLogs_withUnknownSortProperty_isRejectedWithBadRequest() throws Exception {
         mockMvc.perform(get("/v1/audit-logs")
                         .param("sort", "details,desc")
@@ -139,6 +151,13 @@ class AuditControllerIntegrationTest {
                 "insert into audit_logs (actor_user_id, action, created_at, tenant_id) "
                         + "values (?, ?, ?, ?) returning id",
                 Long.class, adminId, action, Timestamp.from(createdAt), TENANT_ID);
+    }
+
+    private Long insertLogWithRequestId(String action, String requestId) {
+        return jdbcTemplate.queryForObject(
+                "insert into audit_logs (actor_user_id, action, details, tenant_id, request_id) "
+                        + "values (?, ?, ?, ?, ?) returning id",
+                Long.class, adminId, action, action.toLowerCase(), TENANT_ID, requestId);
     }
 
     private String login(String username) throws Exception {

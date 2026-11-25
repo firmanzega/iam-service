@@ -132,7 +132,9 @@ public final class AuditChainVerifier {
 
     /**
      * Menghitung hash satu entri dengan bentuk data yang sama persis dengan
-     * fungsi audit_log_hash di migrasi V7.
+     * fungsi audit_log_hash_v2 di migrasi V13. requestId di-append di akhir
+     * setelah details agar nilai null di-hash sebagai string kosong, konsisten
+     * dengan COALESCE di sisi SQL.
      */
     static String hashOf(AuditChainEntry entry) {
         String payload = (entry.prevHash() == null ? "" : entry.prevHash())
@@ -141,7 +143,8 @@ public final class AuditChainVerifier {
                 + "|" + entry.action()
                 + "|" + (entry.targetUserId() == null ? "" : entry.targetUserId())
                 + "|" + epochMicros(entry.createdAt())
-                + "|" + (entry.details() == null ? "" : entry.details());
+                + "|" + (entry.details() == null ? "" : entry.details())
+                + "|" + (entry.requestId() == null ? "" : entry.requestId());
 
         return sha256Hex(payload);
     }

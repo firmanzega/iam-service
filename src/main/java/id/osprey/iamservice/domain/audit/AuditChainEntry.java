@@ -17,6 +17,7 @@ import java.time.Instant;
  * @param createdAt waktu kejadian
  * @param prevHash hash entri sebelumnya, null hanya untuk entri pertama
  * @param entryHash hash entri ini
+ * @param requestId ID korelasi permintaan HTTP dari MDC, boleh null
  */
 public record AuditChainEntry(
         Long id,
@@ -26,5 +27,6 @@ public record AuditChainEntry(
         String details,
         Instant createdAt,
         String prevHash,
-        String entryHash) {
+        String entryHash,
+        String requestId) {
 }

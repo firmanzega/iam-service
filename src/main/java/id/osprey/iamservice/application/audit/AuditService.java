@@ -14,8 +14,11 @@ import id.osprey.iamservice.domain.shared.PageResult;
 import id.osprey.iamservice.domain.shared.PaginationRequest;
 import id.osprey.iamservice.domain.shared.SortSpec;
 import io.micrometer.core.instrument.MeterRegistry;
+
+import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -150,8 +153,8 @@ public class AuditService {
     @Transactional
     public void record(Long actorUserId, String action, Long targetUserId, String details) {
         assertWritable(action);
-        auditLogRepository.save(new AuditLog(actorUserId, currentTenantId(), action,
-                targetUserId, details));
+        auditLogRepository.save(new AuditLog(null, currentTenantId(), actorUserId, action,
+                targetUserId, details, Instant.now(), requestIdFromMdc()));
     }
 
     /**
@@ -170,7 +173,16 @@ public class AuditService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordIndependently(Long actorUserId, String action, Long targetUserId, String details) {
         assertWritable(action);
-        auditLogRepository.save(new AuditLog(actorUserId, currentTenantId(), action,
-                targetUserId, details));
+        auditLogRepository.save(new AuditLog(null, currentTenantId(), actorUserId, action,
+                targetUserId, details, Instant.now(), requestIdFromMdc()));
+    }
+
+    /**
+     * Mengambil requestId dari MDC yang ditempatkan TenantHeaderFilter pada
+     * setiap request. Nilai null diterima: kolom request_id tetap null dan
+     * hash menggunakan string kosong, konsisten dengan migrasi V13.
+     */
+    private String requestIdFromMdc() {
+        return MDC.get("requestId");
     }
 }

@@ -179,6 +179,38 @@ class AuditChainVerificationIntegrationTest {
     }
 
     @Test
+    void chainWithRequestId_isReportedValid() throws Exception {
+        insertLogWithRequestId("VERIFY_REQ_A", "req-aaa");
+        insertLogWithRequestId("VERIFY_REQ_B", "req-bbb");
+
+        long total = countAuditLogs();
+
+        mockMvc.perform(get("/v1/audit-logs/verify")
+                        .header("Authorization", "Bearer " + opsToken)
+                        .header("X-Organization-ID", "org-default"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(true))
+                .andExpect(jsonPath("$.checkedEntries").value((int) total));
+    }
+
+    @Test
+    void changedRequestId_isReportedAsHashMismatch() throws Exception {
+        Long changedId = insertLogWithRequestId("VERIFY_REQ_TAMPER", "req-original");
+        insertLogWithRequestId("VERIFY_REQ_TAMPER_LATER", "req-later");
+
+        jdbcTemplate.update("update audit_logs set request_id = ? where id = ?",
+                "req-diubah", changedId);
+
+        mockMvc.perform(get("/v1/audit-logs/verify")
+                        .header("Authorization", "Bearer " + opsToken)
+                        .header("X-Organization-ID", "org-default"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(false))
+                .andExpect(jsonPath("$.firstBrokenEntryId").value(changedId))
+                .andExpect(jsonPath("$.reason").value("HASH_MISMATCH"));
+    }
+
+    @Test
     void auditor_isNotAllowedToVerifyChain() throws Exception {
         insertLog("VERIFY_AUDITOR");
 
@@ -216,6 +248,13 @@ class AuditChainVerificationIntegrationTest {
         return jdbcTemplate.queryForObject(
                 "insert into audit_logs (actor_user_id, action, details, tenant_id) values (?, ?, ?, ?) returning id",
                 Long.class, adminId, action, action.toLowerCase(), TENANT_ID);
+    }
+
+    private Long insertLogWithRequestId(String action, String requestId) {
+        return jdbcTemplate.queryForObject(
+                "insert into audit_logs (actor_user_id, action, details, tenant_id, request_id) "
+                        + "values (?, ?, ?, ?, ?) returning id",
+                Long.class, adminId, action, action.toLowerCase(), TENANT_ID, requestId);
     }
 
     private long countAuditLogs() {

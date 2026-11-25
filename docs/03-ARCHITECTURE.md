@@ -224,6 +224,16 @@ C4Container
   Rel(file, aggregator, "Ship logs (future)", "HTTP/syslog (not yet)")
 ```
 
+### 7.4 Audit Correlation (ADR-0026)
+
+`LoggingService` injects `requestId` into MDC on every request. ADR-0026 adds
+`audit_logs.request_id` (nullable for historical rows, indexed) so a business
+audit row can be joined exactly to the operational log line. The column is part
+of `audit_log_hash_v2`; `AuditChainVerifier.hashOf()` must use the identical
+payload. A one-time backfill recalculates `prev_hash`/`entry_hash` for all rows
+under the ADR-0025 freeze window, and `GET /v1/audit-logs` gains an additive
+nullable `requestId` field.
+
 ## 8. Non-Functional Requirements
 
 | NFR | Value | Status |

@@ -18,26 +18,32 @@ public class AuditLog {
     private final Long targetUserId;
     private final String details;
     private final Instant createdAt;
+    private final String requestId;
 
     protected AuditLog() {
-        this(null, null, null, null, null, null, null);
+        this(null, null, null, null, null, null, null, null);
     }
 
     public AuditLog(Long actorUserId, String action, Long targetUserId, String details) {
-        this(null, null, actorUserId, action, targetUserId, details, Instant.now());
+        this(null, null, actorUserId, action, targetUserId, details, Instant.now(), null);
     }
 
     public AuditLog(Long actorUserId, Long tenantId, String action, Long targetUserId, String details) {
-        this(null, tenantId, actorUserId, action, targetUserId, details, Instant.now());
+        this(null, tenantId, actorUserId, action, targetUserId, details, Instant.now(), null);
     }
 
     public AuditLog(Long id, Long actorUserId, String action, Long targetUserId,
                     String details, Instant createdAt) {
-        this(id, null, actorUserId, action, targetUserId, details, createdAt);
+        this(id, null, actorUserId, action, targetUserId, details, createdAt, null);
     }
 
     public AuditLog(Long id, Long tenantId, Long actorUserId, String action, Long targetUserId,
                     String details, Instant createdAt) {
+        this(id, tenantId, actorUserId, action, targetUserId, details, createdAt, null);
+    }
+
+    public AuditLog(Long id, Long tenantId, Long actorUserId, String action, Long targetUserId,
+                    String details, Instant createdAt, String requestId) {
         this.id = id;
         this.tenantId = tenantId;
         this.actorUserId = actorUserId;
@@ -45,6 +51,7 @@ public class AuditLog {
         this.targetUserId = targetUserId;
         this.details = details;
         this.createdAt = createdAt;
+        this.requestId = requestId;
     }
 
     public Long getId() {
@@ -73,5 +80,13 @@ public class AuditLog {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    /**
+     * ID korelasi permintaan HTTP dari MDC, nullable bila tidak ada konteks
+     * request atau untuk baris historis sebelum migrasi V13.
+     */
+    public String getRequestId() {
+        return requestId;
     }
 }
