@@ -23,6 +23,22 @@ Menambahkan mode maintenance audit write-freeze sesuai ADR-0025 / CR-MAINT-001, 
 ### Verifikasi
 - `mvn clean verify`: **343 test hijau**, 0 Checkstyle, 0 SpotBugs, JaCoCo lolos, SBOM CycloneDX 1.6.
 
+### Audit chain requestId correlation (CR-2 / ADR-0026)
+
+- **Migration V13** adds `audit_logs.request_id` (nullable, indexed) so an audit row
+  can be joined exactly to its operational log line of the same HTTP request.
+- Hash function `audit_log_hash_v2` appends `| COALESCE(request_id, '')` to the
+  payload, making `request_id` tamper-evident through `GET /v1/audit-logs/verify`.
+- Trigger `audit_logs_assign_hash()` calls v2 and persists `NEW.request_id`.
+- Sequential backfill recalculates all existing rows' `prev_hash`/`entry_hash`
+  under the freeze window (ADR-0025); historical rows keep `request_id = NULL`
+  and are hashed with empty string (intentional, stable).
+- `AuditService` reads `MDC.get("requestId")` when writing rows; missing values stay null.
+- `AuditLogResponse` gains an additive nullable `requestId` field; no breaking API change.
+- Deployment sequence: freeze ON (OPS toggle via `/internal/maintenance`) → apply V13 →
+  `GET /v1/audit-logs/verify` must return `valid=true` → freeze OFF.
+- Rollback is only possible from a database backup taken before V13.
+
 ### Provisioning tenant Phase 1 (ADR-0020 / ADR-0023)
 
 Bagian ini bersama structured logging dan write-freeze masih belum di-deploy ke produksi. Deploy tetap tugas Owner sesuai `docs/07-DEPLOYMENT.md`.

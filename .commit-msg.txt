@@ -1,0 +1,13 @@
+docs: CR-2 deployment runbook + changelog (Stage 7 SEC)
+
+Update docs/07-DEPLOYMENT.md §18: purpose names CR-2/V13, security review
+row for V13 backfill, maintenance window sequence explicitly covers V13
+(freeze ON -> V13 -> /verify valid=true -> freeze OFF).
+
+Update CHANGELOG.md [1.2.0]: CR-2/ADR-0026 subsection (V13 migration,
+hash_v2, backfill, freeze sequence, rollback only from pre-V13 backup).
+
+Update docs/WORKLOG.md: Stage 7 SEC complete, next = Owner deploy per §18.
+
+No code change; tests carried green from Stage 6 (350/350, 0 Checkstyle,
+SpotBugs clean, JaCoCo met, cspell 0 new).

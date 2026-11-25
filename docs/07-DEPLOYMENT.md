@@ -583,6 +583,11 @@ Freeze all API traffic so no `audit_logs` row is written during a future
 sequential hash backfill. The flag is runtime-togglable by OPS and survives
 restart only from configuration (default `false`).
 
+This runbook also covers **CR-2 (ADR-0026) / V13 migration**, which persists
+`request_id` in `audit_logs` and includes it in `audit_log_hash_v2`. The V13
+migration must run under the freeze so no concurrent audit write corrupts the
+sequential hash backfill.
+
 ### 18.2 Security review
 
 | Area | Finding |
@@ -593,6 +598,7 @@ restart only from configuration (default `false`).
 | Audit suppression | Successful toggles, 403 on toggle, and suppressed audit writes are recorded in application logs and Prometheus metrics, never in `audit_logs` |
 | Fail-open on restart | State reinitializes from env default `false`; a forgotten freeze cannot survive a restart |
 | Healthcheck | `/actuator/health` stays 200 during freeze so the orchestrator does not restart the container |
+| V13 / CR-2 backfill | `audit_log_hash_v2` + `request_id` column + sequential backfill under freeze; rollback only from pre-V13 DB backup |
 
 No High or Critical finding was identified in this scope. Not covered: runtime
 freeze on a deployed container and Prometheus scraping during freeze.
@@ -646,17 +652,17 @@ curl -k -X POST "$IAM_BASE_URL/internal/maintenance/disable" \
 audit_logs              -> no new rows
 ```
 
-### 18.6 Maintenance window sequence
+### 18.6 Maintenance window sequence (CR-MAINT-001 + CR-2 / V13)
 
 ```text
-1. Backup DB (section 16.2 equivalent)
-2. Measure backfill duration on a staging copy
-3. Enable freeze (option A or B)
+1. Backup DB (section 8, or section 16.2 equivalent for tenant onboarding)
+2. Measure backfill duration on a staging copy of the production audit_logs volume
+3. Enable freeze (option A or B) — reason: "V13 hash backfill (CR-2)"
 4. Verify: /v1/users -> 503, /actuator/health -> 200, audit count unchanged
-5. Run the migration/backfill
-6. GET /v1/audit-logs/verify -> must be valid=true
+5. Apply Flyway V13 (request_id column + audit_log_hash_v2 + trigger + sequential backfill)
+6. GET /v1/audit-logs/verify as OPS -> must return valid=true before unfreezing
 7. Disable freeze
-8. Smoke login; confirm audit_logs receives new rows again
+8. Smoke login; confirm audit_logs receives new rows with requestId populated
 9. Record duration and result in WORKLOG
 ```
 
