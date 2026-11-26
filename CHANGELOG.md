@@ -18,10 +18,10 @@ Menambahkan korelasi `requestId` pada rantai hash audit sesuai ADR-0026 / CR-2. 
 - Trigger `audit_logs_assign_hash()` memanggil v2 dan menyimpan `NEW.request_id`.
 - Backfill sequential menghitung ulang `prev_hash`/`entry_hash` seluruh baris di bawah freeze window (ADR-0025); baris lama tetap `request_id = NULL` dan di-hash dengan string kosong (sengaja, stabil).
 - `AuditService` membaca `MDC.get("requestId")` saat menulis baris; nilai null dibiarkan null.
-- `AuditLogResponse` mendapat field `requestId` additif yang nullable; tidak ada breaking change.
+- `AuditLogResponse` mendapat field `requestId` tambahan yang nullable; tidak ada breaking change.
 
 ### Verifikasi produksi (2026-11-26)
-- Deploy via `iam-service:1.2.1` (tag stabil menggantikan `latest`). Freeze ON → V13 terapply → `/verify valid=true` → freeze OFF lewat `IAM_MAINTENANCE_AUDIT_FREEZE=false`.
+- Deploy via `iam-service:1.2.1` (tag stabil menggantikan `latest`). Freeze ON → V13 diterapkan → `/verify valid=true` → freeze OFF lewat `IAM_MAINTENANCE_AUDIT_FREEZE=false`.
 - `GET /v1/audit-logs` entri baru memuat `requestId` UUID; entri lama tetap `null` sesuai ADR-0026.
 - `mvn clean verify`: **350 test hijau**, 0 Checkstyle, 0 SpotBugs, JaCoCo lolos.
 
