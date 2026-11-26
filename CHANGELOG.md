@@ -7,7 +7,27 @@ dan proyek ini memakai [semantik versi](https://semver.org/lang/bahasa/).
 
 ---
 
-## [1.2.0] - 2026-11-25 (belum dirilis)
+## [1.2.1] - 2026-11-26 (belum dirilis)
+
+Menambahkan korelasi `requestId` pada rantai hash audit sesuai ADR-0026 / CR-2. Satu migrasi database (V13), dependency baru: tidak ada, kontrak API: additive (field `requestId` nullable pada `AuditLogResponse`).
+
+### Audit chain requestId correlation (CR-2 / ADR-0026)
+
+- **Migration V13** menambah `audit_logs.request_id` (nullable, indexed) agar baris audit bisa dihubungkan persis ke baris log operasional dari request HTTP yang sama.
+- Fungsi hash `audit_log_hash_v2` menambahkan `| COALESCE(request_id, '')` pada payload, membuat `request_id` terverifikasi melalui `GET /v1/audit-logs/verify`.
+- Trigger `audit_logs_assign_hash()` memanggil v2 dan menyimpan `NEW.request_id`.
+- Backfill sequential menghitung ulang `prev_hash`/`entry_hash` seluruh baris di bawah freeze window (ADR-0025); baris lama tetap `request_id = NULL` dan di-hash dengan string kosong (sengaja, stabil).
+- `AuditService` membaca `MDC.get("requestId")` saat menulis baris; nilai null dibiarkan null.
+- `AuditLogResponse` mendapat field `requestId` additif yang nullable; tidak ada breaking change.
+
+### Verifikasi produksi (2026-11-26)
+- Deploy via `iam-service:1.2.1` (tag stabil menggantikan `latest`). Freeze ON → V13 terapply → `/verify valid=true` → freeze OFF lewat `IAM_MAINTENANCE_AUDIT_FREEZE=false`.
+- `GET /v1/audit-logs` entri baru memuat `requestId` UUID; entri lama tetap `null` sesuai ADR-0026.
+- `mvn clean verify`: **350 test hijau**, 0 Checkstyle, 0 SpotBugs, JaCoCo lolos.
+
+---
+
+## [1.2.0] - 2026-11-25
 
 Menambahkan mode maintenance audit write-freeze sesuai ADR-0025 / CR-MAINT-001, di atas provisioning tenant (ADR-0023) dan structured logging (ADR-0024) yang sudah masuk versi ini. Tidak ada migrasi database, dependency baru, atau perubahan kontrak API publik.
 
@@ -22,22 +42,6 @@ Menambahkan mode maintenance audit write-freeze sesuai ADR-0025 / CR-MAINT-001, 
 
 ### Verifikasi
 - `mvn clean verify`: **343 test hijau**, 0 Checkstyle, 0 SpotBugs, JaCoCo lolos, SBOM CycloneDX 1.6.
-
-### Audit chain requestId correlation (CR-2 / ADR-0026)
-
-- **Migration V13** adds `audit_logs.request_id` (nullable, indexed) so an audit row
-  can be joined exactly to its operational log line of the same HTTP request.
-- Hash function `audit_log_hash_v2` appends `| COALESCE(request_id, '')` to the
-  payload, making `request_id` tamper-evident through `GET /v1/audit-logs/verify`.
-- Trigger `audit_logs_assign_hash()` calls v2 and persists `NEW.request_id`.
-- Sequential backfill recalculates all existing rows' `prev_hash`/`entry_hash`
-  under the freeze window (ADR-0025); historical rows keep `request_id = NULL`
-  and are hashed with empty string (intentional, stable).
-- `AuditService` reads `MDC.get("requestId")` when writing rows; missing values stay null.
-- `AuditLogResponse` gains an additive nullable `requestId` field; no breaking API change.
-- Deployment sequence: freeze ON (OPS toggle via `/internal/maintenance`) → apply V13 →
-  `GET /v1/audit-logs/verify` must return `valid=true` → freeze OFF.
-- Rollback is only possible from a database backup taken before V13.
 
 ### Provisioning tenant Phase 1 (ADR-0020 / ADR-0023)
 
@@ -277,6 +281,7 @@ kontrol akses berbasis peran, jejak audit, dan dokumentasi.
 - Deadlock saat dua pembaruan pengguna berjalan bersamaan
 - Halaman Swagger UI yang tampil kosong putih
 
-[Belum Dirilis]: https://github.com/firmanzega/iam-service/compare/v1.0.0...HEAD
+[Belum Dirilis]: https://github.com/firmanzega/iam-service/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/firmanzega/iam-service/compare/v1.2.0...v1.2.1
 [1.0.0]: https://github.com/firmanzega/iam-service/releases/tag/v1.0.0
 [0.1.0]: https://github.com/firmanzega/iam-service/releases/tag/v0.1.0
