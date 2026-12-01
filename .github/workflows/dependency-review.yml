@@ -21,7 +21,7 @@ jobs:
       # Kerentanan yang sudah ada di branch utama tidak diperiksa di sini;
       # untuk itu Dependabot alerts tetap menjadi jalur utamanya.
       - name: Jalankan dependency review
-        uses: actions/dependency-review-action@v4
+        uses: actions/dependency-review-action@v5
         with:
           fail-on-severity: high
           # Ringkasan ditempel di pull request supaya peninjau melihat
