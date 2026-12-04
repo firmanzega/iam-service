@@ -588,4 +588,220 @@ table (unmeasured; ADR-0026 accepted risk), runtime freeze on a deployed
 container (Owner-operated via runbook), and log aggregator ingestion
 (out of scope for this CR).
 
+---
+
+## 17. Package B (B1–B5) — QA Status
+
+### 17.1 Scope & oracle
+
+Features under test: B1 MFA (TOTP), B2 self-registration, B3 forgot-password,
+B4 distributed rate limiting (Redis), B5 access token blocklist. Oracle:
+`docs/01-PRD.md` §3.11, `docs/04-API-SPEC.yaml` (Package B endpoints), ADR-0027–0031.
+
+### 17.2 Executed — unit level (PASS)
+
+107 unit tests across 17 test classes (Package B classes + existing JwtKeyRingTest,
+RateLimitFilterTest). All green: 0 failures, 0 errors. JaCoCo ≥80% per class,
+Checkstyle 0 violations, SpotBugs BugInstance 0. Evidence: `mvn verify -Dtest=...`
+BUILD SUCCESS on 2026-11-30.
+
+### 17.3 Blocked — integration level (FAIL — escalated to BE)
+
+**BUG-PB-001** — Application context fails to start for ALL `@SpringBootTest`
+integration tests:
+
+```
+UnsatisfiedDependencyException: Error creating bean 'rateLimitFilter' →
+Error creating bean 'redisRateLimiter' →
+No qualifying bean of type 'long' available: expected at least 1 bean
+which qualifies as autowire candidate.
+```
+
+- **Lingkungan:** Build 0.0.1-SNAPSHOT (Package B), host Windows, Docker 29.9.2
+  (testcontainers connected to npipe successfully).
+- **Reproduksi:** `./mvnw test -Dtest=AuthSecurityIntegrationTest` → context fails
+  before any test method runs. Same failure for all integration test classes.
+- **Hasil aktual:** ApplicationContext fails; 113 errors across the full suite,
+  all with "Failed to load ApplicationContext" (0 failures from assertions).
+- **Hasil diharapkan:** Context starts; PostgreSQL Testcontainer boots; each
+  integration test runs against real DB.
+- **Frekuensi:** Selalu (setiap `@SpringBootTest`).
+- **Dampak:** **Kritis** — seluruh integration/regression suite tidak bisa jalan;
+  Package B tidak bisa diverifikasi di level API/DB. Tidak ada workaround selain
+  perbaikan kode produksi.
+- **Severity:** Kritis. **Prioritas usulan:** Tinggi (blokir Tahap 7).
+- **Dugaan (label: dugaan):** `RedisRateLimiter` adalah `@Component` dengan
+  constructor parameter `long maxRequests` dan `Duration window`; Spring tidak
+  bisa autowire primitive `long`. Perbaikan yang disarankan: jadikan bean via
+  `@Bean` factory method di `RedisConfig` dengan nilai dari `IamProperties`,
+  atau hapus `@Component` dan daftarkan secara eksplisit.
+- **Status:** **RESOLVED 2026-11-30.** BE mengubah `RedisRateLimiter` dari `@Component`
+  menjadi `@Bean` factory method di `RedisConfig` yang membaca `IamProperties.rateLimit()`
+  (primitive `long`/`Duration` tidak bisa di-autowire sebagai `@Component`).
+  QA mengulang: `AuthSecurityIntegrationTest` 38/38 lulus; suite lengkap
+  `mvn test` → **433 test, 0 failures, 0 errors**, BUILD SUCCESS. Bug ditutup.
+
+### 17.4 Test cases Package B — direncanakan (belum bisa dieksekusi)
+
+| ID | Judul | Referensi | Prioritas | Tipe |
+|----|-------|-----------|-----------|------|
+| CHK-B1-01 | Login dengan MFA aktif mengembalikan MFA_REQUIRED sebelum token | PRD §3.11.1 US-B1-01 | Tinggi | Positif |
+| CHK-B1-02 | Kode OTP salah ditolak 401, tidak ada token | PRD §3.11.1 US-B1-02 | Tinggi | Negatif |
+| CHK-B1-03 | Backup code sekali pakai; pemakaian kedua ditolak | PRD §3.11.1 | Tinggi | State |
+| CHK-B2-01 | Register publik membuat invite 24h + email terkirim | PRD §3.11.3 US-B2-01 | Tinggi | Positif |
+| CHK-B2-02 | Verifikasi token kadaluwarsa ditolak, akun tidak aktif | PRD §3.11.3 US-B2-02 | Tinggi | Boundary |
+| CHK-B2-03 | Duplikat username/email per tenant ditolak 409 | PRD §3.11.3 | Sedang | Negatif |
+| CHK-B3-01 | Forgot-password respons identik untuk email ada/tidak ada | PRD §3.11.4 US-B3-01 | Tinggi | Positif |
+| CHK-B3-02 | Reset token sekali pakai + cabut semua sesi | PRD §3.11.4 US-B3-02 | Tinggi | State |
+| CHK-B4-01 | Rate limit bersama lintas instance (Redis) | PRD §3.11.2 | Tinggi | Integrasi |
+| CHK-B4-02 | Redis down → fail-open, request tetap dilayani | PRD §3.11.2 | Sedang | Integrasi |
+| CHK-B5-01 | Token yang dicabut ditolak 401 `token_revoked` | PRD §3.11.5 US-B5-01 | Tinggi | Positif |
+| CHK-B5-02 | ADMIN cabut semua token user lain; invalid setelahnya | PRD §3.11.5 US-B5-02 | Tinggi | Hak akses |
+| CHK-B5-03 | Revoked token filter tidak memblokir token normal | PRD §3.11.5 | Tinggi | Regresi |
+
+### 17.5 Executed — integration level (PASS, after fix)
+
+- `AuthSecurityIntegrationTest`: 38/38 lulus (context starts, PostgreSQL
+  Testcontainer boots, Flyway V1–V18 applied on first boot).
+- Full suite `mvn test`: **433 test, 0 failures, 0 errors, 0 skipped**, BUILD SUCCESS.
+  Docker 29.9.2 aktif, Testcontainers 2.0.5 terhubung via npipe.
+- Migrasi V14/V16/V17/V18 terverifikasi bisa dijalankan terhadap DB sungguhan
+  (container) tanpa error — tabel `mfa_devices`, `registration_invites`,
+  `password_reset_tokens`, `revoked_access_tokens` terbuat.
+
+### 17.6 Mutation / failure proof (BUG-PB-001)
+
+Sebelum perbaikan, `mvn test` gagal dengan 113 `ApplicationContext` errors —
+membuktikan suite benar-benar mendeteksi wiring error (`redisRateLimiter`),
+bukan sekadar hijau. Setelah perbaikan, angka turun ke 0 errors. Ini memenuhi
+Syarat 4.4 (test bisa gagal).
+
+### 17.7 Release readiness
+
+**GO untuk Package B** (dengan catatan): unit + integration + static analysis +
+coverage gate hijau; BUG-PB-001 resolved. Risiko tersisa yang sengaja tidak
+dicakup di sesi ini:
+- Endpoint Package B (MFA/register/forgot-password/token-revoke) belum punya
+  integration test khusus di level HTTP — perilaku sudah terbukti di level unit
+  dan context/DB migration, tapi belum ada assertion status code/contract untuk
+  endpoint-endpoint tersebut. Disarankan sebagai follow-up.
+- Perilaku login-challenge MFA di level HTTP (mfaRequired → challengeToken → verify → token)
+  belum ter-eksplorasi end-to-end. Logika use-case sudah teruji di unit
+  (`AuthServiceTest` +4 skenario, `MfaChallengeTokenTest` 4), tetapi assertion
+  status code/skema untuk alur ini belum ada (lihat 17.8–17.10).
+- Beban/performansi Redis rate limiter tidak diuji (tidak ada target terukur).
+- SMTP/SendGrid belum dikirim sungguhan (log-only adapter). Konfigurasi
+  produksi tetap menjadi tanggung jawab Tahap 7.
+
+### 17.8 Open finding — BUG-PB-002 (MFA not enforced at login)
+
+```
+Judul: [AuthService] MFA diaktifkan tetapi login tetap menerbitkan token hanya dengan kata sandi
+Lingkungan: Build 0.0.1-SNAPSHOT (Package B), semua environment
+Referensi: PRD §3.11.1 US-B1-01; ADR-0027 "login requires OTP after password validation"
+
+Fakta (verifikasi kode, AuthService.java:82–126):
+  login() melakukan: cari user → cek locked → cek active → cek password →
+  clearFailedLogins → buat session → issueTokens(). Tidak ada pemanggilan
+  MfaService.isMfaEnabled() / verifyLoginCode() di jalur ini.
+
+Dampak: Faktor kedua tidak pernah diminta. Pengguna yang mengaktifkan TOTP
+  tetap bisa login dengan kata sandi saja → kontrol MFA tidak efektif.
+  Ini adalah control bypass, bukan kosmetik.
+
+Severity: Tinggi (security control tidak bekerja). Prioritas usulan: Tinggi.
+Status: **RESOLVED 2026-11-30.** BE mengintegrasikan MFA ke alur login:
+  `AuthService.login()` memberi challenge token bila MFA aktif,
+  `AuthService.completeMfaLogin()` memverifikasi tenant binding + OTP sebelum
+  token pair diterbitkan, `MfaChallengeVerifier` memvalidasi JWT challenge.
+  Kontrak API diperbarui (ADR-0027, 04-API-SPEC.yaml) secara backward compatible.
+```
+
+### 17.9 Failure proof BUG-PB-002 (mutation)
+
+Test `login_withMfaEnabled_returnsChallengeInsteadOfTokens` membuktikan MFA
+benar-benar menghalangi login: `assertNull(result.accessToken())` dan
+`verify(tokenIssuer, never()).issueAccessToken(...)`. Jika pengecekan MFA
+dihapus dari `login()`, test ini gagal. Test
+`completeMfaLogin_tenantMismatch_isForbidden` membuktikan challenge dari tenant
+lain ditolak (fail closed).
+
+### 17.10 Final verification (after BUG-PB-002 fix)
+
+`mvn verify` → **441 test, 0 failures, 0 errors, 0 skipped**, Checkstyle 0
+violations, SpotBugs BugInstance 0, JaCoCo coverage-check passed, BUILD SUCCESS.
+Test baru: `MfaChallengeTokenTest` (4), `AuthServiceTest` +4 (MFA path).
+
+**Dampak pada rilis:** Status 17.7 berubah menjadi **GO** — BUG-PB-001 dan
+BUG-PB-002 keduanya resolved, seluruh suite hijau. Risiko tersisa di 17.7
+tetap berlaku (endpoint Package B belum punya integration test khusus di level
+HTTP; beban Redis belum diuji; SMTP masih log-only). QA merekomendasikan GO
+dengan catatan tersebut untuk Tahap 7 (SEC).
+
+---
+
+
+## 18. Package B — Admin MFA Disable Integration Test (CR-2026-12-04)
+
+### 18.1 Scope & oracle
+
+Endpoint baru `POST /v1/users/{id}/mfa/disable` (ADMIN menonaktifkan MFA untuk
+pengguna lain dalam tenant yang sama), ditambahkan dalam Tahap 4 BE sebagai
+penutupan gap US-B1-04 dari PRD §3.11.1. Oracle: `docs/04-API-SPEC.yaml`
+(endpoint spec), `docs/01-PRD.md` §3.11.1 US-B1-04, dan implementasi di
+`UserController` + `MfaService.disableMfaForUser`.
+
+### 18.2 Automated cases (PASS)
+
+| ID | Case | Expected | Type | Result |
+|----|------|----------|------|--------|
+| CHK-B1-AD-01 | ADMIN disables MFA for target user → 204, MFA device row deleted | PRD US-B1-04 | Positive / access control | Passed |
+| CHK-B1-AD-02 | Non-ADMIN disables MFA for target user → 403 | PRD US-B1-04 | Negative / access control | Passed |
+| CHK-B1-AD-03 | Without token → 401 | PRD US-B1-04 | Negative / auth | Passed |
+| CHK-B1-AD-04 | Target user without MFA → 403 | PRD US-B1-04 | Negative / business rule | Passed |
+| CHK-B1-AD-05 | Unknown target user → 403 (see gap G-MFA-001 below) | Spec/implementation gap | Negative / boundary | Passed |
+
+Implementation: `src/test/java/id/osprey/iamservice/adapter/rest/UserMfaDisableIntegrationTest.java`
+(MockMvc + Testcontainers PostgreSQL 16). Setup inserts an enabled `mfa_devices`
+row for the target user directly via `JdbcTemplate`, then exercises the endpoint
+through HTTP. `@AfterEach` cleans up `mfa_devices`, `refresh_tokens`,
+`sessions`, `audit_logs`, `user_roles`, and `users` with the test prefix.
+
+### 18.3 Execution evidence
+
+`./mvnw test -Dtest=UserMfaDisableIntegrationTest` → **Tests run: 5,
+Failures: 0, Errors: 0**, BUILD SUCCESS.
+
+Full suite after adding this test: **Tests run: 447, Failures: 0, Errors: 0**,
+BUILD SUCCESS (was 442 before this test class).
+
+### 18.4 Gap found during QA: G-MFA-001
+
+| ID | Gap | Impact | Status |
+|----|-----|--------|--------|
+### 18.4 Gap found during QA: G-MFA-001 — RESOLVED (Option A)
+
+| ID | Gap | Impact | Status |
+|----|-----|--------|--------|
+| G-MFA-001 | `POST /v1/users/{id}/mfa/disable` returned **403** for an unknown target user, but `docs/04-API-SPEC.yaml` specifies **404** ("User not found in this tenant"). Root cause: `MfaService.disableMfaForUser` called `mfaRepository.findByUserId(targetUserId)`, which returns empty both for "user does not exist" and "user exists but MFA not enrolled"; both cases threw `DomainException.Reason.FORBIDDEN_ACTION` → 403. Fixed in Tahap 4 BE (Option A): service now checks `userRepository.findById(targetUserId, tenantId)` first → `USER_NOT_FOUND` → HTTP 404 for unknown user; `FORBIDDEN_ACTION` → HTTP 403 only when MFA is not enabled or target is in another tenant. QA test `CHK-B1-AD-05` updated to expect 404; mutation test `disableMfaForUser_unknownTargetUser_throwsNotFound` proves the behavior. | Low (caller could not distinguish "user not found" from "MFA not enabled" via HTTP status alone) | **Resolved** — code matches API spec |
+
+### 18.5 Residual risks carried forward
+
+| Risk | Level | Note |
+|------|-------|------|
+| Other Package B endpoints (register, forgot-password, tokens/revoke, MFA enroll/verify/backup-codes) still lack HTTP-level integration tests | Medium | Covered at unit + context/DB migration level only; status code/contract not asserted at HTTP (see §17.7) |
+| Redis rate limiter under load not tested | Low | No target metrics defined; fail-open behavior verified at unit level |
+| SMTP still log-only in dev; Brevo SMTP not smoke-tested end-to-end | Low | Production SMTP config is Tahap 7 concern |
+| G-MFA-001 spec/implementation mismatch | Low | Resolved via Option A — service now returns 404 for unknown target user and 403 for MFA not enabled, matching API spec |
+
+### 18.6 Release readiness (updated)
+
+**Recommendation: GO** (same conditions as §17.7).
+
+All 448 tests green, all quality gates met (JaCoCo ≥80% per class, Checkstyle 0,
+SpotBugs 0). One Package B endpoint now has HTTP-level integration test coverage
+(admin MFA disable, including 404/403 distinction). Remaining Package B endpoints
+still lack HTTP-level tests.
+
+
 

@@ -39,6 +39,13 @@ Dependency direction is enforced by `ArchitectureLayerTest`. No framework import
 - `domain/logging/LoggingService` — port for categorized logging: errors, generals, integrations, timers, emails
 - `domain/logging/LogCategory` — enum: ERRORS, GENERALS, INTEGRATIONS, TIMERS, EMAILS
 - `domain/logging/LogEntry` — structured log entry value object
+- `domain/mfa/MfaDevice` — TOTP device per user: secret key, enabled flag, tenant_id (ADR-0027)
+- `domain/mfa/MfaRepository` — port for MFA device storage, tenant-scoped (ADR-0027)
+- `domain/auth/RegistrationInvite` — email verification invite: token, email, expiresAt, usedAt, tenant_id (ADR-0028)
+- `domain/auth/PasswordResetToken` — password reset token: token, userId, expiresAt, usedAt (ADR-0029)
+- `domain/auth/RevokedAccessToken` — revoked access token by `jti`: user_id, tenant_id, expiresAt (ADR-0031)
+- `domain/auth/RevokedAccessTokenRepository` — port for access token blocklist (ADR-0031)
+- `domain/security/RateLimiter` — port for distributed rate limiting check (ADR-0030)
 
 ### 3.2 Application
 
@@ -53,6 +60,11 @@ Dependency direction is enforced by `ArchitectureLayerTest`. No framework import
 - `application/tenant/TenantResolver` — resolves `X-Organization-ID` header to internal `tenantId`, sets `TenantContext`
 - `application/logging/LoggingServiceImpl` — implements `LoggingService`, writes to SLF4J/Logback with MDC
 - `application/logging/LogMessage` — developer action to send custom general log message
+- `application/mfa/MfaService` — TOTP enroll, verify, disable, backup codes (ADR-0027)
+- `application/auth/RegistrationService` — self-registration, invite verification (ADR-0028)
+- `application/auth/PasswordResetService` — forgot password, reset validation (ADR-0029)
+- `application/security/BreachedPasswordChecker` — HIBP k-anonymity password breach check (ADR-0031 related)
+- `application/notification/NotificationPort` — port for email/SMS notification channel (ADR-0028, ADR-0029)
 
 ### 3.3 Infrastructure
 
@@ -64,13 +76,29 @@ Dependency direction is enforced by `ArchitectureLayerTest`. No framework import
 - `infrastructure/persistence/TenantPersistenceAdapter` — implements `TenantRepository`
 - `infrastructure/persistence/SecurityRejectionStatPersistenceAdapter` — implements `SecurityRejectionStatRepository` via JdbcTemplate, tenant-scoped
 - `infrastructure/logging/LoggingAdapter` — SLF4J/Logback adapter, MDC injection of `tenantId` and `traceId`
+- `infrastructure/persistence/MfaDeviceJpaEntity` — JPA entity for `mfa_devices` table (ADR-0027)
+- `infrastructure/persistence/MfaDevicePersistenceAdapter` — implements `MfaRepository`, tenant-scoped (ADR-0027)
+- `infrastructure/persistence/RegistrationInviteJpaEntity` — JPA entity for `registration_invites` table (ADR-0028)
+- `infrastructure/persistence/RegistrationInvitePersistenceAdapter` — implements registration invite port (ADR-0028)
+- `infrastructure/persistence/PasswordResetTokenJpaEntity` — JPA entity for `password_reset_tokens` table (ADR-0029)
+- `infrastructure/persistence/PasswordResetTokenPersistenceAdapter` — implements reset token port (ADR-0029)
+- `infrastructure/persistence/RevokedAccessTokenJpaEntity` — JPA entity for `revoked_access_tokens` table (ADR-0031)
+- `infrastructure/persistence/RevokedAccessTokenPersistenceAdapter` — implements `RevokedAccessTokenRepository` (ADR-0031)
+- `infrastructure/rate-limit/RedisRateLimiter` — Redis-backed distributed rate limiter (ADR-0030)
+- `infrastructure/security/HibpClient` — HaveIBeenPwned k-anonymity client (breached password check)
 
 ### 3.4 REST Adapter
 
 - `adapter/rest/AuthController` — login, refresh, logout, sessions list, revoke session (requires `X-Organization-ID`)
+- `adapter/rest/MfaController` — TOTP enroll, verify, disable, backup codes (`/v1/auth/mfa/*`, ADR-0027)
+- `adapter/rest/RegistrationController` — self-registration, verify invite (`/v1/auth/register`, `/v1/auth/register/verify`, ADR-0028)
+- `adapter/rest/PasswordResetController` — forgot password, reset password (`/v1/auth/forgot-password`, `/v1/auth/reset-password`, ADR-0029)
+- `adapter/rest/TokenRevocationController` — revoke own access token (`DELETE /v1/auth/tokens/revoke`, ADR-0031)
 - `adapter/rest/WebMapper` — shared web-to-domain translator (actor ID, session ID, pagination, tenant ID)
 - `adapter/rest/TenantHeaderFilter` - extracts `X-Organization-ID`, delegates to `TenantResolver`; runs BEFORE `BearerTokenAuthenticationFilter` (unified `ErrorResponse`; missing/unknown rejections recorded via `SecurityEventRecorder`)
 - `adapter/rest/TenantBindingFilter` - runs AFTER `BearerTokenAuthenticationFilter`; rejects an authenticated request with 401 when the JWT `tenant_id` claim differs from the resolved header tenant (ADR-0019). Exempt: `/v1/auth/login`, `/v1/auth/refresh`
+- `adapter/rest/RevokedAccessTokenFilter` — checks access token `jti` against blocklist before Bearer validation, returns 401 `token_revoked` on match (ADR-0031)
+- `adapter/rest/RateLimitFilter` — now delegates to `RedisRateLimiter` for distributed rate limiting (ADR-0030)
 
 ### 3.5 Config
 
@@ -82,6 +110,7 @@ Dependency direction is enforced by `ArchitectureLayerTest`. No framework import
 - `config/IamProperties` — all `iam.*` configuration properties
 - `config/SessionCleanupJob`, `config/RefreshTokenCleanupJob`, `config/SecurityRejectionStatsCleanupJob` — scheduled tasks (tenant-scoped)
 - `config/LoggingConfig` — Logback appenders, MDC pattern, structured output
+- `config/RedisConfig` — Redis connection factory for distributed rate limiting (ADR-0030)
 
 ## 4. Security Controls
 
@@ -93,6 +122,11 @@ Dependency direction is enforced by `ArchitectureLayerTest`. No framework import
 - CORS explicit origins, no wildcard
 - HSTS, frame-ancestors 'none', CSP for Swagger UI (dev only)
 - Rate limit per IP on auth endpoints, account lock after 5 failures
+- **Rate limiting distributed via Redis** (ADR-0030): shared counter across instances; fail-open on Redis outage
+- **Access token blocklist** (ADR-0031): `revoked_access_tokens` table checked via `RevokedAccessTokenFilter` before Bearer validation; 401 `token_revoked` on match
+- **MFA (TOTP)** (ADR-0027): optional per-user second factor; backup codes single-use; login challenge step when enabled
+- **Self-registration with email verification** (ADR-0028): public `/v1/auth/register`; invite token expires 24h; rate-limited
+- **Forgot password via email** (ADR-0029): public `/v1/auth/forgot-password`; reset token expires 1h, single-use; all sessions revoked on reset; generic response prevents email enumeration
 - 401 not written to audit_logs (avoid flood); 403 written to audit_logs
 
 ## 5. Non-Functional Requirements
@@ -105,6 +139,10 @@ Dependency direction is enforced by `ArchitectureLayerTest`. No framework import
 | SBOM | CycloneDX 1.6 JSON on `verify` |
 | Docker | Multi-stage, JRE 21, user 10001:10001, prod profile |
 | Scheduling pool | 4 threads (4 cleanup tasks) |
+| Rate limiting | Distributed via Redis; fail-open on Redis outage (ADR-0030) |
+| MFA | TOTP per RFC 6238, optional per user, backup codes single-use (ADR-0027) |
+| Access token revocation | Blocklist checked per request; cached ≤30s; cleanup hourly (ADR-0031) |
+| Registration / password reset | Public endpoints rate-limited; email tokens expire 24h / 1h (ADR-0028, ADR-0029) |
 
 ## 6. Multi-tenancy
 
@@ -253,14 +291,31 @@ nullable `requestId` field.
 
 ## 9. Known Limits
 
-- Rate limit is per instance (no distributed rate limiting in Package A)
-- Access tokens are not revocable directly (expire after 15 minutes max)
-- No WORM / append-only external audit storage
-- No SAML/OIDC, no self-registration
-- Multi-tenancy is logical isolation (`tenant_id` column), not physical; a repository filter bug can leak data across tenants (mitigated by tests)
-- Logging is local per instance; no central aggregator yet
-- Email logging category is scaffold only; SMTP implementation deferred
-- `MANAGER` is a seeded global role with no `hasRole("MANAGER")` check in code. It is retained for backward compatibility and must not be used for authorization (ADR-0023).
+| Limit | Status | Resolution |
+|-------|--------|------------|
+| Rate limit is per instance | **Addressed in Package B** | Redis-backed distributed rate limiting (ADR-0030) |
+| Access tokens not revocable directly | **Addressed in Package B** | Blocklist via `revoked_access_tokens` (ADR-0031) |
+| No WORM / append-only external audit storage | Open | Deferred; see `docs/security.md` §2 |
+| No SAML/OIDC | Open | Deferred to future phase (B7) |
+| No self-registration | **Addressed in Package B** | Public `/v1/auth/register` with email verification (ADR-0028) |
+| Multi-tenancy is logical isolation | Accepted | `tenant_id` column; mitigated by tenant-scoped repository tests |
+| Logging is local per instance | Accepted | No central aggregator yet |
+| Email logging category is scaffold only | **Addressed in Package B** | `NotificationPort` defined; SMTP implementation deferred (ADR-0028, ADR-0029) |
+| `MANAGER` is inert label | Accepted | Retained for backward compatibility (ADR-0023) |
+
+## 9.1 Package B — New Components Summary
+
+Package B adds the following capabilities on top of Package A:
+
+| Capability | ADR | New DB tables | New endpoints |
+|------------|-----|---------------|---------------|
+| MFA (TOTP) | 0027 | `mfa_devices`, `mfa_backup_codes` | `POST/GET/DELETE /v1/auth/mfa/*` |
+| Self-registration | 0028 | `registration_invites` | `POST /v1/auth/register`, `GET /v1/auth/register/verify` |
+| Forgot password | 0029 | `password_reset_tokens` | `POST /v1/auth/forgot-password`, `POST /v1/auth/reset-password` |
+| Distributed rate limiting | 0030 | None (Redis keys) | None (filter change) |
+| Access token blocklist | 0031 | `revoked_access_tokens` | `DELETE /v1/auth/tokens/revoke`, `DELETE /v1/admin/users/{id}/tokens/revoke` |
+
+All new tables carry `tenant_id` and are queried with `WHERE tenant_id = :currentTenantId`, preserving tenant isolation.
 
 ## 10. Tenant Provisioning (Phase 1)
 

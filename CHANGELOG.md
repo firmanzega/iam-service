@@ -7,6 +7,52 @@ dan proyek ini memakai [semantik versi](https://semver.org/lang/bahasa/).
 
 ---
 
+## [1.3.1] - 2026-12-04 (belum dirilis)
+
+Admin MFA disable (US-B1-04, Package B): `POST /v1/users/{id}/mfa/disable` (ADMIN only) menonaktifkan TOTP MFA pada pengguna lain dalam tenant yang sama, mencabut seluruh sesi dan token refresh target, dan mencatat `MFA_DISABLED_BY_ADMIN` ke audit log. Service-level method `MfaService.disableMfaForUser()` kini diekspos lewat endpoint dengan matcher `hasRole("ADMIN")` eksplisit di `SecurityConfig`.
+
+### Keamanan
+- G-MFA-001 (ditemukan Tahap 6 QA): endpoint di atas mengembalikan **403** untuk target user yang tidak dikenal, sedangkan `docs/04-API-SPEC.yaml` menjanjikan **404**. Root cause: `findByUserId()` kosong baik untuk "user tidak ada" maupun "MFA tidak aktif". Diperbaiki via Option A: service sekarang memeriksa `userRepository.findById(targetUserId, tenantId)` terlebih dahulu → `USER_NOT_FOUND` → HTTP 404 untuk user tidak dikenal; `FORBIDDEN_ACTION` → HTTP 403 hanya bila MFA tidak aktif atau target ada di tenant lain. Gap telah ditutup; kode cocok dengan API spec.
+- Security audit Tahap 7 selesai: OWASP Top 10, IDOR, kebocoran secret, dan dependensi ditinjau; tidak ada High/Critical baru. Risiko residu SEC-01, SEC-02, access token 15-min window, rate limiter per instance, 401 actor tracing, dan hash chain diterima dan didokumentasikan di `docs/07-DEPLOYMENT.md` §9.
+
+### Verifikasi
+- `mvn verify`: **448 test hijau** (ditambah `UserMfaDisableIntegrationTest` 5 kasus dan tes mutasi `disableMfaForUser_unknownTargetUser_throwsNotFound`), 0 Checkstyle, 0 SpotBugs, JaCoCo lolos, SBOM CycloneDX 1.6.
+- Tes mutasi BUGB-PB-001/002 dan G-MFA-001 membuktikan suite mendeteksi regresi (bukan hijau permanen).
+
+---
+
+## [1.3.0] - 2026-11-30 (belum dirilis)
+
+Paket enhancement IAM (Package B): MFA TOTP, self-registration + email verification,
+forgot-password, distributed rate limiting, dan access token blocklist. Empat migrasi
+database (V14/V16/V17/V18), dependency baru: Spring Data Redis, kontrak API: additive
+(field opsional `mfaRequired`/`challengeToken` pada `TokenResponse`, `challengeToken`
+pada `MfaVerifyRequest`, endpoint baru) — tidak ada breaking change.
+
+### Fitur
+
+- **B1 MFA (TOTP)** — `POST /v1/auth/mfa/enroll`, `/verify`, `/disable`, `/backup-codes`. Login dengan MFA aktif mengembalikan `mfaRequired=true` + `challengeToken` (JWT 5 menit); `mfa/verify` dengan challenge + OTP menghasilkan token pair. 8 backup code single-use, hash SHA-256 di database (ADR-0027).
+- **B2 Self-registration** — `POST /v1/auth/register` + `GET /v1/auth/register/verify`. Invite 24 jam, single-use, email verifikasi via `NotificationPort` (adapter saat ini log-only; SendGrid sebagai provider terpilih) (ADR-0028).
+- **B3 Forgot password** — `POST /v1/auth/forgot-password` + `/reset-password`. Token 1 jam, single-use, respons anti-enumerasi, semua sesi dicabut saat reset (ADR-0029).
+- **B4 Distributed rate limiting** — Redis-backed counter (Lua INCR+EXPIRE atomik), fail-open saat Redis mati (ADR-0030).
+- **B5 Access token blocklist** — `DELETE /v1/auth/tokens/revoke` dan `DELETE /v1/admin/users/{id}/tokens/revoke`; filter cek `jti` sebelum validasi Bearer (ADR-0031).
+
+### Keamanan
+
+- SEC-PB-001 diperbaiki: endpoint publik Package B kini `permitAll` eksplisit (sebelumnya jatuh ke `hasRole("ADMIN")`).
+- SEC-PB-002 diperbaiki: backup code plain dihasilkan sekaligus dengan hash saat enroll (sebelumnya yang dikembalikan adalah potongan hash).
+- BUG-PB-001 diperbaiki: `RedisRateLimiter` didaftarkan via `@Bean` factory (primitive `long` tidak bisa di-autowire).
+- BUG-PB-002 diperbaiki: MFA benar-benar menghalangi login; tenant binding pada challenge token.
+- Risiko residu: secret TOTP plaintext di DB, SMTP log-only, Redis fail-open, challenge replay 5 menit (lihat `docs/security.md` §4b).
+
+### Verifikasi
+
+- `mvn verify`: **441 test hijau**, 0 Checkstyle, 0 SpotBugs, JaCoCo lolos, SBOM CycloneDX 1.6.
+- Test baru: `MfaServiceTest` (13), `MfaChallengeTokenTest` (4), `AuthServiceTest` +4, `RegistrationServiceTest`, `PasswordResetServiceTest`, `PackageBEntityTest`, `PackageBAdapterTest`, `RedisRateLimiterTest`, `RevokedAccessTokenFilterTest`, `PackageBControllerTest`, `PackageBDtoTest`, `RedisConfigTest`, `SecurityConfigTest`, `SmtpNotificationAdapterTest`.
+- Dokumen: `01-PRD.md` §3.11, `03-ARCHITECTURE.md`, `04-API-SPEC.yaml`, `06-TEST-PLAN.md` §17, `07-DEPLOYMENT.md` §19, `security.md` §4b, ADR-0027–0031.
+
+---
+
 ## [1.2.1] - 2026-11-26 (belum dirilis)
 
 Menambahkan korelasi `requestId` pada rantai hash audit sesuai ADR-0026 / CR-2. Satu migrasi database (V13), dependency baru: tidak ada, kontrak API: additive (field `requestId` nullable pada `AuditLogResponse`).

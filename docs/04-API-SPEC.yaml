@@ -11,6 +11,14 @@ servers:
 tags:
   - name: auth
     description: Authentication, token refresh, logout, and device session management
+  - name: mfa
+    description: Multi-factor authentication (TOTP) enrollment, verification, and disable
+  - name: self-registration
+    description: Public user self-registration with email verification
+  - name: password-reset
+    description: Public forgot-password and email-based password reset
+  - name: token-revoke
+    description: Access token revocation (instant revocation for incident response)
   - name: users
     description: User management (ADMIN, AUDITOR)
   - name: roles
@@ -666,6 +674,53 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /users/{id}/mfa/disable:
+    post:
+      tags: [users]
+      summary: Disable MFA for another user (ADMIN only)
+      operationId: disableUserMfa
+      description: |
+        ADMIN only. Disables TOTP MFA for the target user in the same tenant,
+        revokes all sessions and refresh tokens of the target user, and records
+        the action as MFA_DISABLED_BY_ADMIN. The target user must log in again
+        and can re-enroll MFA if desired.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/XOrganizationId'
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: MFA disabled for the target user
+        '400':
+          description: Invalid request body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Not authenticated, or missing/unknown X-Organization-ID header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Role not sufficient (requires ADMIN) or target user not in caller's tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: User not found in this tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /roles:
     get:
       tags: [roles]
@@ -1032,6 +1087,432 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+
+  # ========================================================================
+  # Package B — MFA (TOTP) — B1
+  # ========================================================================
+  /auth/mfa/enroll:
+    post:
+      tags: [mfa]
+      summary: Start TOTP multi-factor authentication enrollment
+      operationId: mfaEnroll
+      description: |
+        Generates a TOTP secret and 8 single-use backup codes. The secret is
+        stored encrypted; backup codes are stored as SHA-256 hashes. Returns
+        a QR code provisioning URI and the backup codes — shown to the caller
+        only once. MFA becomes enforced on next login once enrollment is
+        verified via POST /auth/mfa/verify.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/XOrganizationId'
+      responses:
+        '200':
+          description: Enrollment started; secret and backup codes returned once
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfaEnrollResponse'
+        '400':
+          description: MFA already enrolled or request invalid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Not authenticated, or missing/unknown X-Organization-ID header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: MFA enrollment not allowed for this account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/mfa/verify:
+    post:
+      tags: [mfa]
+      summary: Verify a TOTP code during enrollment or login challenge
+      operationId: mfaVerify
+      description: |
+        During enrollment: verifies the 6-digit TOTP code for an authenticated
+        caller and activates MFA. During login challenge: the caller is NOT
+        authenticated; supply `challengeToken` from POST /v1/auth/login plus
+        the 6-digit code to complete login and receive a token pair.
+      security:
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/XOrganizationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfaVerifyRequest'
+      responses:
+        '200':
+          description: TOTP code verified; MFA activated or login completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfaVerifyResponse'
+        '400':
+          description: Invalid code or request body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Invalid TOTP code, not authenticated, or missing/unknown X-Organization-ID header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: MFA not enrolled or enrollment already completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/mfa/disable:
+    post:
+      tags: [mfa]
+      summary: Disable TOTP MFA for the caller's own account
+      operationId: mfaDisable
+      description: |
+        Disables MFA and removes the stored secret and backup codes. Requires
+        the caller's current password for confirmation. Self-disable only.
+        Admin disable for another user is available via
+        POST /v1/users/{id}/mfa/disable.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/XOrganizationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfaDisableRequest'
+      responses:
+        '204':
+          description: MFA disabled
+        '400':
+          description: Invalid request body or wrong current password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Not authenticated, wrong password, or missing/unknown X-Organization-ID header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: MFA not enabled or not the account owner
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/mfa/backup-codes:
+    get:
+      tags: [mfa]
+      summary: List remaining backup codes (metadata only, not the codes themselves)
+      operationId: listMfaBackupCodes
+      description: |
+        Returns the count and usage status of backup codes without revealing
+        the actual code values. Codes are shown to the caller only once at
+        enrollment time.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/XOrganizationId'
+      responses:
+        '200':
+          description: Backup code metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfaBackupCodeResponse'
+        '401':
+          description: Not authenticated, or missing/unknown X-Organization-ID header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: MFA not enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ========================================================================
+  # Package B — Self-registration — B2
+  # ========================================================================
+  /auth/register:
+    post:
+      tags: [self-registration]
+      summary: Public user self-registration with email verification
+      operationId: registerUser
+      description: |
+        Creates a RegistrationInvite with a verification token valid for 24
+        hours. The account is created in PENDING state and becomes ACTIVE
+        only after the email verification link is opened (GET /auth/register/verify).
+        Password is validated against the password policy. Rate-limited by the
+        auth rate limiter (see ADR-0030).
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/XOrganizationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '202':
+          description: Registration accepted; verification email sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterResponse'
+        '400':
+          description: Invalid request body or password policy violation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Missing or unknown X-Organization-ID header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Username or email already used in this tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Too many requests (rate limit exceeded)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/register/verify:
+    get:
+      tags: [self-registration]
+      summary: Verify registration email token and activate account
+      operationId: verifyRegistration
+      description: |
+        Activates the PENDING account associated with the token. Token is
+        single-use and expires after 24 hours.
+      security: []
+      parameters:
+        - in: query
+          name: token
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Registration verification token from the email
+        - $ref: '#/components/parameters/XOrganizationId'
+      responses:
+        '200':
+          description: Account activated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterVerifyResponse'
+        '400':
+          description: Token invalid, expired, or already used
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Missing or unknown X-Organization-ID header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Invite not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ========================================================================
+  # Package B — Forgot password — B3
+  # ========================================================================
+  /auth/forgot-password:
+    post:
+      tags: [password-reset]
+      summary: Request a password reset via email
+      operationId: forgotPassword
+      description: |
+        Creates a PasswordResetToken valid for 1 hour and sends a reset link
+        by email. The response is identical whether the email exists or not,
+        preventing email enumeration. Rate-limited by the auth rate limiter.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/XOrganizationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequest'
+      responses:
+        '202':
+          description: Reset requested; email sent if account exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ForgotPasswordResponse'
+        '400':
+          description: Invalid request body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Missing or unknown X-Organization-ID header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Too many requests (rate limit exceeded)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/reset-password:
+    post:
+      tags: [password-reset]
+      summary: Reset password using a time-limited token
+      operationId: resetPasswordWithToken
+      description: |
+        Validates the reset token (exists, not expired, not used), updates the
+        password hash, clears failed-login history, revokes all sessions and
+        refresh tokens, and marks the token as used. Single-use token.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/XOrganizationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+      responses:
+        '204':
+          description: Password reset; all sessions revoked
+        '400':
+          description: Token invalid, expired, already used, or new password fails policy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Missing or unknown X-Organization-ID header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Token not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Too many requests (rate limit exceeded)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ========================================================================
+  # Package B — Access token blocklist — B5
+  # ========================================================================
+  /auth/tokens/revoke:
+    delete:
+      tags: [token-revoke]
+      summary: Revoke the caller's own access token (instant revocation)
+      operationId: revokeOwnAccessToken
+      description: |
+        Adds the `jti` of the access token carried in the Authorization header
+        to the revoked_access_tokens blocklist. The token is rejected on the
+        next request with 401 token_revoked. Access tokens already issued
+        remain valid until expiry unless revoked here.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/XOrganizationId'
+      responses:
+        '204':
+          description: Access token revoked
+        '401':
+          description: Not authenticated, or missing/unknown X-Organization-ID header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /admin/users/{id}/tokens/revoke:
+    delete:
+      tags: [token-revoke]
+      summary: Revoke all access tokens of a user (ADMIN only)
+      operationId: revokeUserAccessTokens
+      description: |
+        ADMIN only. Adds all active `jti` values of the target user to the
+        revoked_access_tokens blocklist, forcing the user to log in again.
+        Tenant-scoped: the target user must belong to the caller's tenant.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/XOrganizationId'
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: All access tokens of the user revoked
+        '401':
+          description: Not authenticated, or missing/unknown X-Organization-ID header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Role not sufficient (requires ADMIN) or target user not in caller's tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: User not found in this tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
 components:
   parameters:
     XOrganizationId:
@@ -1098,12 +1579,26 @@ components:
           description: Refresh token value
     TokenResponse:
       type: object
-      required: [accessToken, refreshToken]
+      description: >
+        Normal login returns accessToken + refreshToken. When the account has
+        MFA enabled, login returns mfaRequired=true + challengeToken instead;
+        complete via POST /auth/mfa/verify. Optional fields are additive and
+        backward compatible.
       properties:
         accessToken:
           type: string
+          nullable: true
         refreshToken:
           type: string
+          nullable: true
+        mfaRequired:
+          type: boolean
+          default: false
+          description: True when an MFA challenge must be completed before tokens are issued
+        challengeToken:
+          type: string
+          nullable: true
+          description: Short-lived (5 min) JWT challenge token, present only when mfaRequired=true
     SessionResponse:
       type: object
       required: [id, deviceLabel, current, revoked]
@@ -1380,3 +1875,163 @@ components:
           type: string
           nullable: true
           description: Machine-readable cause code; null when valid
+    # ========================================================================
+    # Package B — MFA (B1)
+    # ========================================================================
+    MfaEnrollResponse:
+      type: object
+      required: [provisioningUri, backupCodes]
+      properties:
+        provisioningUri:
+          type: string
+          description: otpauth:// TOTP URI for QR code (shown once at enrollment)
+        backupCodes:
+          type: array
+          description: 8 single-use backup codes (shown once at enrollment)
+          items:
+            type: string
+            maxLength: 16
+        secret:
+          type: string
+          description: Base32-encoded TOTP secret (shown only if caller requests raw; otherwise omitted)
+          nullable: true
+    MfaVerifyRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          description: 6-digit TOTP code
+          pattern: '^\d{6}$'
+        challengeToken:
+          type: string
+          nullable: true
+          description: Short-lived MFA challenge token from login. Required for the login-challenge path; omit during enrollment (authenticated caller).
+    MfaVerifyResponse:
+      type: object
+      required: [verified]
+      properties:
+        verified:
+          type: boolean
+          description: true when the TOTP code was valid
+        mfaActivated:
+          type: boolean
+          description: true when MFA was activated on the account (enrollment path)
+        accessToken:
+          type: string
+          description: Issued only on login-challenge path after successful verification
+          nullable: true
+        refreshToken:
+          type: string
+          description: Issued only on login-challenge path after successful verification
+          nullable: true
+    MfaDisableRequest:
+      type: object
+      required: [currentPassword]
+      properties:
+        currentPassword:
+          type: string
+          format: password
+          maxLength: 72
+          description: Caller's current password, required to confirm MFA disable
+    MfaBackupCodeResponse:
+      type: object
+      required: [total, remaining, used]
+      properties:
+        total:
+          type: integer
+          description: Total backup codes generated at enrollment (8)
+        remaining:
+          type: integer
+          description: Backup codes not yet used
+        used:
+          type: integer
+          description: Backup codes already consumed
+    # ========================================================================
+    # Package B — Self-registration (B2)
+    # ========================================================================
+    RegisterRequest:
+      type: object
+      required: [username, email, password, organizationId]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 50
+        email:
+          type: string
+          format: email
+          maxLength: 100
+        password:
+          type: string
+          format: password
+          maxLength: 72
+        organizationId:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: External organization identifier (tenant scope)
+    RegisterResponse:
+      type: object
+      required: [status, message, expiresInHours]
+      properties:
+        status:
+          type: string
+          example: PENDING_VERIFICATION
+        message:
+          type: string
+          description: Human-readable status (e.g. "Verification email sent")
+        expiresInHours:
+          type: integer
+          example: 24
+    RegisterVerifyResponse:
+      type: object
+      required: [status, username, email, roles]
+      properties:
+        status:
+          type: string
+          example: ACTIVE
+        username:
+          type: string
+        email:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+    # ========================================================================
+    # Package B — Forgot password (B3)
+    # ========================================================================
+    ForgotPasswordRequest:
+      type: object
+      required: [email, organizationId]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 100
+        organizationId:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: External organization identifier (tenant scope)
+    ForgotPasswordResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+          example: RESET_TOKEN_SENT
+        message:
+          type: string
+          description: Generic message; identical whether email exists or not
+    # ========================================================================
+    # Package B — Access token blocklist (B5)
+    # ========================================================================
+    TokenRevokeResponse:
+      type: object
+      required: [revoked]
+      properties:
+        revoked:
+          type: boolean
+          description: true when the access token jti was added to the blocklist

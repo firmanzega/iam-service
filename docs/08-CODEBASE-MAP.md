@@ -33,6 +33,15 @@ Dependency direction: `adapter` → `application` → `domain`. Reverse dependen
 | `domain/shared/PaginationRequest.java` | Pagination request value object |
 | `domain/shared/SortSpec.java` | Sort direction value object |
 | `domain/shared/DomainException.java` | Domain exception with category, mapped to HTTP status in adapter |
+| `domain/mfa/MfaDevice.java` | TOTP MFA device per user: secret key, enabled flag, backup code hashes |
+| `domain/mfa/MfaRepository.java` | **Port** for MFA device storage, tenant-scoped |
+| `domain/auth/RegistrationInvite.java` | Self-registration invite: token, email, password hash, expiresAt, usedAt |
+| `domain/auth/RegistrationInviteRepository.java` | **Port** for invite storage, single-use, tenant-scoped |
+| `domain/auth/PasswordResetToken.java` | Password reset token: token, userId, expiresAt, usedAt |
+| `domain/auth/PasswordResetTokenRepository.java` | **Port** for reset token storage, single-use, tenant-scoped |
+| `domain/auth/RevokedAccessToken.java` | Revoked access token entry keyed by JWT `jti` |
+| `domain/auth/RevokedAccessTokenRepository.java` | **Port** for access token blocklist, tenant-scoped |
+| `domain/security/RateLimiter.java` | **Port** for distributed rate limiting check-and-increment |
 
 ## 3. Application Layer
 
@@ -57,6 +66,10 @@ Dependency direction: `adapter` → `application` → `domain`. Reverse dependen
 | `application/tenant/TenantProvisioningService.java` | Phase 1 provisioning (ADR-0020/0023): idempotent tenant create, first ADMIN bootstrap, `TENANT_PROVISIONED` audit via `recordIndependently` |
 | `application/tenant/ProvisionedTenant.java` | Result record: tenant + whether this call created it |
 | `application/tenant/ProvisionedAdmin.java` | Result record: admin + whether this call created the account |
+| `application/mfa/MfaService.java` | Use case: TOTP enroll, verify, disable, backup codes, login code verification |
+| `application/auth/RegistrationService.java` | Use case: self-registration, invite creation, email verification, account activation |
+| `application/auth/PasswordResetService.java` | Use case: forgot-password request, token validation, password reset, session revocation |
+| `application/notification/NotificationPort.java` | **Port** for email/SMS notification channel (SMTP implementation deferred) |
 
 ## 4. Infrastructure Layer
 
@@ -76,6 +89,20 @@ Dependency direction: `adapter` → `application` → `domain`. Reverse dependen
 | `infrastructure/persistence/SessionPersistenceAdapter.java` | Implements `SessionRepository` |
 | `infrastructure/persistence/SecurityRejectionStatPersistenceAdapter.java` | Implements `SecurityRejectionStatRepository` via `JdbcTemplate` and a single-statement `ON CONFLICT` upsert (arbiter: `UNIQUE(tenant_id, window_start, http_method, reason)`, V11) |
 | `infrastructure/persistence/AuditLogPersistenceAdapter.java` | Implements `AuditLogRepository`, including full read for hash chain verification |
+| `infrastructure/persistence/MfaDeviceJpaEntity.java` | JPA entity for `mfa_devices` table |
+| `infrastructure/persistence/SpringDataMfaRepository.java` | Spring Data repository for MFA devices |
+| `infrastructure/persistence/MfaDevicePersistenceAdapter.java` | Implements `MfaRepository` |
+| `infrastructure/persistence/RegistrationInviteJpaEntity.java` | JPA entity for `registration_invites` table |
+| `infrastructure/persistence/SpringDataRegistrationInviteRepository.java` | Spring Data repository for registration invites |
+| `infrastructure/persistence/RegistrationInvitePersistenceAdapter.java` | Implements `RegistrationInviteRepository` |
+| `infrastructure/persistence/PasswordResetTokenJpaEntity.java` | JPA entity for `password_reset_tokens` table |
+| `infrastructure/persistence/SpringDataPasswordResetTokenRepository.java` | Spring Data repository for reset tokens |
+| `infrastructure/persistence/PasswordResetTokenPersistenceAdapter.java` | Implements `PasswordResetTokenRepository` |
+| `infrastructure/persistence/RevokedAccessTokenJpaEntity.java` | JPA entity for `revoked_access_tokens` table |
+| `infrastructure/persistence/SpringDataRevokedAccessTokenRepository.java` | Spring Data repository for revoked access tokens |
+| `infrastructure/persistence/RevokedAccessTokenPersistenceAdapter.java` | Implements `RevokedAccessTokenRepository` |
+| `infrastructure/rate-limit/RedisRateLimiter.java` | Redis-backed distributed rate limiter (Lua script atomic INCR+EXPIRE) |
+| `infrastructure/notification/SmtpNotificationAdapter.java` | Log-only email channel (SMTP/SendGrid implementation deferred) |
 
 ## 5. REST Adapter Layer
 
@@ -96,6 +123,22 @@ Dependency direction: `adapter` → `application` → `domain`. Reverse dependen
 | `adapter/rest/dto/TenantResponse.java` | Public tenant shape; internal `tenant_id` omitted |
 | `adapter/rest/dto/SessionResponse.java` | Shape of one device session returned |
 | `adapter/rest/dto/TokenResponse.java` | Shape of token pair returned |
+| `adapter/rest/MfaController.java` | Endpoints: `POST/GET /v1/auth/mfa/enroll`, `/verify`, `/disable`, `/backup-codes` |
+| `adapter/rest/RegistrationController.java` | Endpoints: `POST /v1/auth/register`, `GET /v1/auth/register/verify` |
+| `adapter/rest/PasswordResetController.java` | Endpoints: `POST /v1/auth/forgot-password`, `POST /v1/auth/reset-password` |
+| `adapter/rest/TokenRevocationController.java` | Endpoints: `DELETE /v1/auth/tokens/revoke`, `DELETE /v1/admin/users/{id}/tokens/revoke` |
+| `adapter/rest/RevokedAccessTokenFilter.java` | Checks JWT `jti` against blocklist before Bearer validation (ADR-0031) |
+| `adapter/rest/dto/MfaEnrollResponse.java` | MFA enrollment: secret, provisioning URI, backup codes |
+| `adapter/rest/dto/MfaVerifyRequest.java` | TOTP 6-digit code verification request |
+| `adapter/rest/dto/MfaVerifyResponse.java` | MFA verification result (+ tokens on login challenge) |
+| `adapter/rest/dto/MfaDisableRequest.java` | MFA disable: current password confirmation |
+| `adapter/rest/dto/MfaBackupCodeResponse.java` | Backup code metadata: total, remaining, used |
+| `adapter/rest/dto/RegisterRequest.java` | Self-registration: username, email, password |
+| `adapter/rest/dto/RegisterResponse.java` | Registration result: status, message, expiresInHours |
+| `adapter/rest/dto/ForgotPasswordRequest.java` | Forgot password: email, organizationId |
+| `adapter/rest/dto/ForgotPasswordResponse.java` | Forgot password result: status, message |
+| `adapter/rest/dto/ResetPasswordWithTokenRequest.java` | Reset password: token, newPassword |
+| `adapter/rest/dto/TokenRevokeResponse.java` | Token revocation result: revoked |
 
 ## 6. Config Layer
 
@@ -111,6 +154,7 @@ Dependency direction: `adapter` → `application` → `domain`. Reverse dependen
 | `config/SessionCleanupJob.java` | Scheduled cleanup of revoked/inactive sessions |
 | `config/RefreshTokenCleanupJob.java` | Scheduled cleanup of expired refresh tokens |
 | `config/SecurityRejectionStatsCleanupJob.java` | Scheduled cleanup of 401 aggregates past retention |
+| `config/RedisConfig.java` | Redis connection factory for distributed rate limiting |
 
 ## 7. Database Migrations
 
@@ -121,6 +165,10 @@ Dependency direction: `adapter` → `application` → `domain`. Reverse dependen
 | `src/main/resources/db/migration/V9__add_tenant_id.sql` | `tenant_id` on core tables, `tenants` registry, backfill to `org-default` |
 | `src/main/resources/db/migration/V10__tenant_scoped_identity.sql` | Drops global `UNIQUE` on `users.username`/`users.email`, adds `UNIQUE(tenant_id, username)` and `UNIQUE(tenant_id, email)` (ADR-0018) |
 | `src/main/resources/db/migration/V11__tenant_scoped_rejection_stats_unique.sql` | Drops the V8 global `uq_security_rejection_stats` (window_start, http_method, reason); adds `UNIQUE(tenant_id, window_start, http_method, reason)` (SEC-STATS-001) |
+| `src/main/resources/db/migration/V14__mfa_devices.sql` | `mfa_devices` table for TOTP MFA (ADR-0027) |
+| `src/main/resources/db/migration/V16__registration_invites.sql` | `registration_invites` table for self-registration (ADR-0028) |
+| `src/main/resources/db/migration/V17__password_reset_tokens.sql` | `password_reset_tokens` table for forgot-password (ADR-0029) |
+| `src/main/resources/db/migration/V18__revoked_access_tokens.sql` | `revoked_access_tokens` table for access token blocklist (ADR-0031) |
 
 ## 8. Tests
 

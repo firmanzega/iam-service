@@ -166,6 +166,8 @@ Full audit across the repository (OWASP Top 10, IDOR, secret leakage, dependenci
 | Logging | No user-controlled strings logged; audit details stored raw but never printed; log injection surface reviewed, none found |
 | Supply chain | CI enforces Trivy HIGH/CRITICAL on the image, weekly dependency review, `dependency-review` on PRs, restore drill; commit `56fa3fc` note: `mvn clean verify` green (299/299, JaCoCo ≥80% per class, Checkstyle 0, SpotBugs 0) |
 | Docker | Multi-stage build; non-root 10001:10001; JRE runtime; `SPRING_PROFILES_ACTIVE=prod` baked into image |
+| Package B (B1–B5) | MFA TOTP secret stored Base32 plaintext in `mfa_devices.secret_key` (DB backup = sensitive material, planned KMS/at-rest encryption not yet implemented); self-registration & forgot-password endpoints public but rate-limited on `/v1/auth/*` with email anti-enumeration; access token blocklist checked before Bearer validation (401 `token_revoked`); Redis rate limiter fail-open on outage (WARN logged); MFA challenge token replayable within 5-min TTL with different OTP (narrowed by ~90s OTP validity). See `docs/security.md` §4b for full residual-risk register. |
+| Admin MFA disable | New endpoint `POST /v1/users/{id}/mfa/disable` (`hasRole("ADMIN")`) revokes target user's sessions + refresh tokens and audits `MFA_DISABLED_BY_ADMIN`. Service-level method `MfaService.disableMfaForUser()` exists but no public admin endpoint previously; closed in this release (Tahap 4 BE). |
 
 ### Residual risks (accepted, intentionally documented)
 
@@ -178,6 +180,7 @@ Full audit across the repository (OWASP Top 10, IDOR, secret leakage, dependenci
 | 401 does not trace the actor | Requests without credentials can be sent by anyone; flood to audit_logs is riskier |
 | Hash chain is not an absolute guarantee | Database write access can recalculate the chain; periodic copy to append-only storage is recommended |
 | V10/V11 rollback only before second tenant onboards | Restoring the global uniques after cloud cutover is unsatisfiable |
+| G-MFA-001: `POST /v1/users/{id}/mfa/disable` returns **403** for an unknown target user, but `docs/04-API-SPEC.yaml` specifies **404**. Root cause: `MfaService.disableMfaForUser()` called `mfaRepository.findByUserId(targetUserId)`, which returns empty both for "user does not exist" and "user exists but MFA not enrolled"; both threw `DomainException.Reason.FORBIDDEN_ACTION` → 403. Fixed via Option A: service now checks `userRepository.findById(targetUserId, tenantId)` first → `USER_NOT_FOUND` → HTTP 404 for unknown user; `FORBIDDEN_ACTION` → HTTP 403 only when MFA is not enabled or target is in another tenant. Mutation test `disableMfaForUser_unknownTargetUser_throwsNotFound` proves the behavior. | Low. Resolved — code matches API spec (404 unknown user, 403 MFA not enabled). |
 
 ## Appendix A — Audit Phase 7 (Package A, prior pass, kept for history)
 
@@ -679,3 +682,66 @@ audit_logs              -> no new rows
 
 No schema or API contract change. To revert code, redeploy the previous image;
 the current database remains compatible.
+
+---
+
+## 19. Package B (v1.3.0) — Deployment & Operations
+
+### 19.1 New environment variables
+
+| Variable | Required | Purpose |
+|----------|----------|---------|
+| `REDIS_HOST` | No (recommended in production) | Redis host for distributed rate limiting. Blank disables Redis; limiter fails open |
+| `REDIS_PORT` | No | Redis port, default 6379 |
+| `REDIS_PASSWORD` | No | Redis password, injected via secret manager if set |
+
+SendGrid configuration (SMTP host/port/API key) is **not** committed to the repo
+or `.env.example` beyond comments; the current adapter is log-only. When enabling
+real email delivery, inject the SendGrid API key via secret manager into the
+environment and replace `SmtpNotificationAdapter` with a real delivery adapter.
+
+### 19.2 Database migrations (V14, V16, V17, V18)
+
+Applied automatically by Flyway on first boot of v1.3.0:
+
+| Migration | Table | Notes |
+|-----------|-------|-------|
+| V14 | `mfa_devices` | TOTP secret + hashed backup codes; tenant-scoped |
+| V16 | `registration_invites` | Email verification invites, 24h expiry, single-use |
+| V17 | `password_reset_tokens` | Reset tokens, 1h expiry, single-use |
+| V18 | `revoked_access_tokens` | Access token blocklist keyed by `jti` |
+
+**Rollback:** database tables remain after code rollback. To revert fully, restore
+a pre-v1.3.0 backup. Code-only rollback to v1.2.1 is safe; the extra tables are
+unused by old code.
+
+### 19.3 MFA rollout considerations
+
+- MFA is opt-in per user; no global enforcement flag. Rollout is user-driven.
+- Users who enable MFA must save their 8 backup codes at enrollment. Codes are
+  shown once as plain text and cannot be recovered.
+- The TOTP secret is stored in `mfa_devices.secret_key` as Base32 plaintext.
+  Treat database backups as sensitive material (they contain MFA secrets).
+  Planned improvement: at-rest encryption / KMS (not yet implemented).
+- Admin can disable MFA for a user via `MfaService.disableMfaForUser()` when a
+  user loses both device and backup codes; this action must be audited and
+  restricted to an operator path (currently service-level only, no public
+  endpoint).
+
+### 19.4 Incident runbook — MFA challenge abuse
+
+| Symptom | Action |
+|---------|--------|
+| Many `MFA_CHALLENGE_ISSUED` without `LOGIN_SUCCESS` | Check `iam.security.rejected` metric & log WARN; consider lowering rate-limit window |
+| Challenge token reuse from different IP | Challenge TTL is 5 min; check `requestId` correlation in audit log |
+| `token_revoked` spike | Investigate `DELETE /v1/auth/tokens/revoke` calls; check `revoked_access_tokens` for `all:user:*` entries |
+
+### 19.5 Verification before release
+
+```
+mvn verify    # 441 tests, Checkstyle 0, SpotBugs 0, JaCoCo passed
+```
+
+Confirm on first boot: `flyway_schema_history` contains V14/V16/V17/V18;
+`GET /v1/auth/register` reachable without token (202); login with MFA-enabled
+account returns `mfaRequired=true` + `challengeToken`.

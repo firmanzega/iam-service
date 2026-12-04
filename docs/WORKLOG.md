@@ -4,10 +4,10 @@
 
 <!-- DO NOT REMOVE OR RENAME THESE 5 METADATA FIELDS -->
 - **Project Name:** iam-service
-- **Last Completed Stage:** **CR-2 (ADR-0026) fully deployed and verified in production 2026-11-26 as `iam-service:1.2.1`.** Stage 7 SEC docs committed `73768a1` (07 §18 runbook + CHANGELOG + WORKLOG). Owner executed freeze window: freeze ON (OPS toggle) → build CR-2 image → compose tag fixed `1.2.0`→`latest` → container recreated → Flyway V13 auto-applied to `db_osprey_prod` → `/verify valid=true` (60 entries) → freeze OFF via `IAM_MAINTENANCE_AUDIT_FREEZE=false` env + restart. Verified: audit_logs id 61 `LOGIN_SUCCESS` carries `requestId=dab4af45-d83f-4ba1-aeaa-c929e5eac79b`; old rows (id ≤ 60) keep `requestId=null` per ADR-0026 §4 (intentional). Tag `iam-service:1.2.1` created pointing to the same verified image ID `4b80d91b0feb` (no rebuild). 350/350 tests green, 0 Checkstyle, SpotBugs clean, JaCoCo met.
-- **Next Active Stage:** none — CR-2 fully closed end-to-end. Compose now points to `iam-service:1.2.1` (owner switched `latest`→`1.2.1`, container recreated, `docker ps` confirms `iam-service:1.2.1` running, same image ID `4b80d91b0feb`, no code change). Remaining open items are Boss decisions only: soak/load test, A/A+ closure (SEC-01, SEC-02, CRL, pen-test), HRIS/User Info separate project.
-- **Active Skill to Load:** none — no active implementation stage.
-- **Last Updated:** 2026-11-26 (CR-2 closed: prod on `iam-service:1.2.1`, V13 applied, /verify valid, freeze OFF, requestId verified on new audit rows; stable tag + CHANGELOG [1.2.1] committed)
+- **Last Completed Stage:** **CR-EMAIL-BREVO-001 Tahap 1 BA completed 2026-12-02.** `docs/01-PRD.md` updated: Brevo SMTP relay replaces SendGrid; `IAM_NOTIFICATION_MODE=smtp|log-only` with fail-safe `log-only` default; two SMTP keys (`iam-service-dev`, `iam-service-prod`); no token/body in production logs; Brevo quota/domain/key-idle constraints; glossary and open decisions added.
+- **Next Active Stage:** Tahap 7 SEC — G-MFA-001 resolved via Option A (Tahap 4 BE): `MfaService.disableMfaForUser()` now returns 404 for unknown target user (`USER_NOT_FOUND`) and 403 for "MFA not enabled" (`FORBIDDEN_ACTION`), matching API spec. `docs/06-TEST-PLAN.md` §18, `docs/07-DEPLOYMENT.md` §9, and `CHANGELOG.md` [1.3.1] updated. Full suite **448 tests, 0 failures, BUILD SUCCESS**. Returning to Tahap 7 SEC for final sign-off.
+- **Active Skill to Load:** senior-security-engineer (Tahap 7)
+- **Last Updated:** 2026-12-04 (G-MFA-001 resolved Option A; state switch be -> sec)
 
 ## 1. Key Decisions & Locked Artifacts
 - **v1.1.0 (`417e266`) deployed + rollback proven 2026-11-16.** CI+drill green; Flyway V12 auto-applied; OPS account `ops` created (Boss cred). HTTPS live (internal CA, `iam.osprey.service`); plain HTTP → 400. Grade **A-** (§12.4 item 7). DNS override + CA import to Windows Machine Root done 2026-11-16 (verify/sessions/CORS OK).
@@ -18,13 +18,74 @@
 ## 2. Open Items / Next
 | Item | Owner | Note |
 |------|-------|------|
-| Push docs `01-PRD`, `adr/0020/0021`, `WORKLOG`; OPS handover §13; Cloud tooling (ADR-0020) on concrete tenant/go | Boss | DONE — `593f066`, `69bb77e`, `2b03998`; §13 DONE; PRD §7 needs BA closure; WAF final at deploy |
+| Push docs `01-PRD`, `adr/0020/0021`, `WORKLOG`; OPS handover §13; Cloud tooling (ADR-0020) on concrete tenant/go | Boss | DONE — `593f066`, `69bb77e`, `2b03998`; §13 DONE; PRD §7 closed 2026-12-04 (email default log-only + opsi Brevo SMTP); WAF final at deploy |
 | Soak v1.2.0; no load test; A/A+ closure (SEC-01, SEC-02, CRL, pen-test) | Boss | gates any A claim; decisions, no date |
 
+- [2026-11-30 | sec] Tahap 7 SELESAI. Audit Package B menemukan 2 temuan nyata:
+  SEC-PB-001 (endpoint publik register/forgot-password/reset-password jatuh ke
+  hasRole ADMIN — diperbaiki via permitAll eksplisit), SEC-PB-002 (backup code yang
+  dikembalikan adalah potongan hash, bukan plain code — diperbaiki BE via
+  generateBackupCodes() yang menghasilkan plain + hash sekaligus; regression test
+  `startEnrollment_plainBackupCode_matchesStoredHash`). Dokumentasi diperbarui:
+  `security.md` §4b (kontrol baru + temuan + risiko residu), `07-DEPLOYMENT.md` §19
+  (env Redis, migrasi V14/V16/V17/V18, MFA rollout, runbook), `CHANGELOG.md` [1.3.0].
+  Verifikasi final: 441 test hijau, Checkstyle 0, SpotBugs 0, JaCoCo lolos,
+  cspell 0 issues (10 file), check-id + check-bahasa PASS. Risiko residu diterima:
+  secret TOTP plaintext di DB, SMTP log-only, Redis fail-open, challenge replay 5 menit.
+
+**Status akhir Package B: Tahap 1–7 SELESAI. Siap keputusan rilis oleh Boss/Owner.**
+(Tahap 2 UI/UX dan Tahap 5 FE tetap N/A — backend-only service.)
+
 ## 3. Exact Next Action (Start Here in New Session)
-1. NEW SESSION: resume CR-2 at Stage 4 BE. Read ADR-0026 + `03` §7.4 + `04` AuditLogResponse first. Implement V13 + hash v2 + backfill; QA verifies Java/SQL hash parity and `/verify valid=true` under freeze; SEC updates §18 runbook; Owner deploys with freeze ON -> verify -> OFF. HRIS/User Info stays separate. Residual (optional, low): `GET /v1/roles` still `authenticated`; decide whether to tighten. A/A+ closure paths - Boss decisions, no date. Cloud stays documentation-only until a concrete tenant appears.
+
+**Package B (IAM Enhancements) — Status saat ini:**
+
+- [DONE Tahap 1 BA] `docs/01-PRD.md` diperbarui dengan §3.11 Package B (B1–B5),
+  §4 Batasan diupdate, §5 Kriteria Terima diperluas, §7 Pertanyaan Terbuka diupdate.
+  Email provider: Brevo (SMTP relay); konfigurasi spesifik via env var, tidak di-commit.
+- [DRAFT Tahap 3 SA] ADR-0027–0031 sudah dibuat (status Proposed, belum approved);
+  `docs/03-ARCHITECTURE.md` dan `docs/04-API-SPEC.yaml` sudah diupdate untuk endpoint
+  Package B (MFA, register, forgot-password, token revoke); `docs/WORKLOG.md` diupdate.
+  Menunggu Boss approval scope Package B sebelum BE implementasi dimulai.
+- [DONE Tahap 4 BE] Semua 5 fitur (B1–B5) diimplementasikan dan VERIFY BERHASIL.
+  107 unit test (17 test class Package B + existing JwtKeyRingTest/RateLimitFilterTest) → 0 failures.
+  Checkstyle: 0 violations. SpotBugs: BugInstance 0 (12 EI_EXPOSE_REP2 exclusions
+  ditambahkan untuk Spring singleton collaborators; kode diubah utk menghilangkan
+  DLS_DEAD_LOCAL_STORE, ICAST, dan EI_EXPOSE_REP array/set via defensive copies).
+  JaCoCo: coverage-check LOLOS (semua class ≥80%). SBOM CycloneDX 1.6 generated.
+  BUILD SUCCESS. Semua migrasi V14/V16/V17/V18 tidak dijalankan di sini (butuh DB;
+  akan diverifikasi oleh integration test saat Docker tersedia).
+  Unit test baru: MfaServiceTest (12), RegistrationServiceTest (5),
+  PasswordResetServiceTest (5), MfaDeviceTest (6), RegistrationInviteTest (4),
+  PasswordResetTokenTest (4), RevokedAccessTokenTest (1), PackageBEntityTest (12),
+  PackageBAdapterTest (4), RedisRateLimiterTest (4), RevokedAccessTokenFilterTest (5),
+  PackageBControllerTest (10), PackageBDtoTest (5), RedisConfigTest (3),
+  SecurityConfigTest (4), SmtpNotificationAdapterTest (1).
+  Integration test (Testcontainers) tidak bisa dijalankan: Docker tidak tersedia di environment ini.
+- [PENDING Tahap 6 QA] Update `docs/06-TEST-PLAN.md`, test suite, coverage ≥80%.
+- [PENDING Tahap 7 SEC] Audit keamanan, `docs/security.md`, `docs/07-DEPLOYMENT.md`, pentest scope.
+
+Prioritas eksekusi: B1 MFA → B4 Redis rate limiting → B2 Self-registration → B3 Forgot password → B5 Access token blocklist.
+
+**Next:** Boss approved Package B scope B1–B5 (MFA → Redis rate limiting → Self-registration → Forgot password → Access token blocklist), ADR-0027–0031, email default log-only + opsi Brevo SMTP.
+Then: BA finalizes `docs/01-PRD.md` §7 (pertanyaan email mode ditandai TERJAWAB) → SA finalizes `03-ARCHITECTURE.md`, `04-API-SPEC.yaml`, ADR-0027–0031 → BE implements B1–B5 → QA tests → SEC audits/deploys.
+(Tahap 2 UI/UX and Tahap 5 Front-End are N/A — backend-only service.)
+
+**Previous next action (CR-2):** SELESAI. CR-2 (tamper-evident audit hash v2) deployed
+to production 2026-11-26 as `iam-service:1.2.1`; smoke PASS. Freeze window executed
+per `07-DEPLOYMENT.md` §18. Tidak ada tindakan lanjutan pada CR-2.
 
 ## 4. Decision & Switch Log
+
+- [2026-12-02 | Tahap 1 ba] CR-EMAIL-BREVO-001 Tahap 1 selesai: `01-PRD.md` diubah dari SendGrid ke Brevo SMTP relay; mode `smtp`/`log-only` via `IAM_NOTIFICATION_MODE` (default `log-only`, fail-safe); dua SMTP key dev/prod; token/body dilarang masuk log produksi; batasan kuota 300/hari, domain authenticated, key idle 90 hari; glossary email ditambahkan. Belum ada kode/ADR. Menunggu approval Boss untuk Tahap 3 SA.
+
+- [2026-11-30 | switch sec -> be] SEC-PB-002: `MfaService.startEnrollment()` mengembalikan `hash.substring(0,16)` sebagai backup code, bukan plain code. `generateBackupCodeHashes()` menyimpan `sha256Hex(plain)`, tetapi yang ditampilkan ke user adalah potongan hash itu sendiri. Saat user pakai backup code, `verifyBackupCode()` meng-hash lagi → tidak cocok → recovery gagal. Severity: Medium (MFA account recovery tidak berfungsi). Diperlukan: simpan plain codes alongside hashes di `mfa_devices` (atau enkripsi), kembalikan plain codes saat enroll. QA perlu test `verifyBackupCode` dengan plain code dari enroll. Eskalasi ke BE. Alasan: Role Lock SEC tidak mengubah logika application tanpa eskalasi.
+- [2026-11-30 | sec] SEC-PB-001 FIXED: endpoint publik Package B (`/v1/auth/register`, `/v1/auth/register/verify`, `/v1/auth/forgot-password`, `/v1/auth/reset-password`) belum `permitAll` di SecurityConfig — jatuh ke `anyRequest().hasRole("ADMIN")`. Kontrak 04-API-SPEC.yaml menetapkan `security: []`. SEC menambahkan matcher permitAll. Verifikasi: integration test login/registration perlu dijalankan.
+
+- [2026-11-30 | be] BUG-PB-002 FIXED. Implementasi: `TokenIssuer.issueMfaChallenge()` (JWT 5 menit, `token_type=mfa_challenge`), `JwtKeyRing.mfaChallengeDecoder()`, `MfaChallengeVerifier` port + `JwtMfaChallengeVerifier`, `AuthService.login()` kini mengecek `mfaService.isMfaEnabled()` dan mengembalikan `TokenPair.mfaChallenge()` bila aktif, `AuthService.completeMfaLogin()` memvalidasi tenant binding + OTP sebelum menerbitkan token, `TokenResponse`/`TokenPair` diberi field opsional `mfaRequired`/`challengeToken` (backward compatible), `MfaController.verify()` menerima challengeToken tanpa Bearer, endpoint verify jadi permitAll. Verifikasi: `mvn verify` → 441 test hijau, Checkstyle 0, SpotBugs 0, JaCoCo lolos, BUILD SUCCESS. Test baru: `MfaChallengeTokenTest` (4), `AuthServiceTest` +4 skenario MFA. Alasan: MFA harus benar-benar menghalangi login, bukan sekadar bisa diaktifkan.
+
+- [2026-11-30 | switch qa -> sa] BUG-PB-002 (MFA tidak di-enforce di login) mengubah kontrak API → eskalasi ke Tahap 3. SA memutuskan: login tetap satu endpoint; jika MFA aktif, kembalikan `mfaRequired=true` + `challengeToken` (JWT stateless 5 menit) bukan token pair; client menjadi `POST /v1/auth/mfa/verify` dengan challengeToken + OTP. `TokenResponse` diberi field opsional (backward compatible). ADR-0027 dan 04-API-SPEC.yaml diperbarui. Alternatif ditolak: endpoint login terpisah, Redis challenge state. Trade-off: challenge token bisa replay 5 menit (OTP hanya valid ~90 detik). Alasan: MFA harus benar-benar menghalangi login, dan kontrak tetap kompatibel dengan klien lama.
+- [2026-11-30 | switch qa -> be] BUG-PB-001: integration test gagal karena ApplicationContext tidak start — `redisRateLimiter` @Component punya constructor param primitive `long maxRequests` yang tidak bisa di-autowire Spring. QA melaporkan ke `06-TEST-PLAN.md` §17.3 (Severity Kritis, NO-GO). BE memperbaiki: RedisRateLimiter didaftarkan via @Bean factory method di RedisConfig dengan nilai dari IamProperties (bukan @Component). QA akan mengulang integration test setelah perbaikan. Alasan: Role Lock melarang QA mengubah kode produksi.
 - [2026-11-25 | Tahap 3 docs only] CR-2 documentation step 1-2 per Boss order (implementation deferred to new session): SA wrote ADR-0026 choosing tamper-evident `request_id` inside hash v2, synced `03` §7.4, and added additive `AuditLogResponse.requestId` to `04-API-SPEC.yaml`. No migration/code/test written. — Alasan: exact audit-to-log correlation under concurrency, and ADR-0025 freeze already deployed to protect the backfill window.
 - [2026-11-25 | Tahap 3 -> 7] CR-MAINT-001 executed end-to-end per Boss order: SA wrote ADR-0025 + `03` §7.3; BE added `MaintenanceState` singleton, default-deny `AuditWriteFreezeFilter` (allowlist: `/actuator/health`, `/internal/maintenance/**`), `AuditService` guard, `SecurityEventRecorder` exemption, OPS-only toggle, env flag, metrics, and `.env.example`; QA added 18 cases + mutation proof (health allowlist removal failed a test); SEC reviewed no secret/PII, wrote `07` §18 and CHANGELOG. SpotBugs needed 3 narrow `EI_EXPOSE_REP2` exclusions for injected singletons (BE switch). No DB migration, no `04-API-SPEC.yaml` change. 343/343 green, committed `2f00b5e` and pushed; Owner deployed 2026-11-25 with smoke PASS — Alasan: future sequential hash backfill must not be corrupted by a concurrent audit write.
 - [2026-11-24 | Tahap 3 -> 7] CR-STRUCTLOG-001 executed end-to-end per Boss order: SA wrote ADR-0024 and synced `03` §7; BE added ECS JSON config + MDC `requestId`/`tenantId`/`logCategory` with `finally` cleanup; QA added 3 tests and proved they fail when cleanup is removed; SEC reviewed no secret/PII and wrote `07` §17 + CHANGELOG Unreleased. No new dependency, no DB/contract change. 325/325 green, cspell 0, uncommitted — Alasan: structured logging is a prerequisite for future log aggregation without refactoring.

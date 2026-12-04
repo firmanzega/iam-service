@@ -261,6 +261,59 @@ Rinciannya ada di [`deployment.md`](deployment.md).
 
 ---
 
+## 4b. Package B — Kontrol Keamanan Baru (v1.3.0)
+
+### Autentikasi & MFA
+
+| Kontrol | Detail | Alasan |
+|---|---|---|
+| MFA TOTP opsional per pengguna | Enroll menghasilkan secret 160-bit (Base32) dan 8 backup code. Backup code ditampilkan **plain sekali** saat enroll; database hanya menyimpan hash SHA-256 | Faktor kedua tanpa memaksa seluruh pengguna |
+| MFA benar-benar menghalangi login (SEC temuan BUG-PB-002, diperbaiki) | `AuthService.login()` mengecek `mfaService.isMfaEnabled()`. Jika aktif, kata sandi benar **tidak** langsung menghasilkan token; server memberi `mfaRequired=true` + `challengeToken` | Mencegah MFA menjadi kontrol palsu |
+| Challenge token JWT stateless | Umur 5 menit, klaim `token_type=mfa_challenge`, `purpose=mfa_challenge`, `sub`, `tenant_id`, `session_id`; decoder Bearer utama menolaknya (`token_type=access` wajib) | Tidak ada state server tambahan; challenge tidak bisa disalahgunakan sebagai Bearer |
+| Verifier khusus challenge | `JwtMfaChallengeVerifier` memakai decoder terpisah yang mewajibkan `token_type=mfa_challenge`; token akses biasa ditolak | Fail-closed pada tipe token |
+| Tenant binding pada challenge | `completeMfaLogin()` menolak challenge jika `tenant_id` claim != tenant dari `X-Organization-ID` header | Mencegah challenge tenant A dipakai di tenant B |
+| Backup code single-use | Hash dihapus dari`set` saat dipakai; second use ditolak | Pencuri backup code tidak bisa pakai ulang |
+
+### Registration & Password Reset
+
+| Kontrol | Detail | Alasan |
+|---|---|---|
+| Self-registration publik | Endpoint `POST /v1/auth/register` dan `/verify` di-`permitAll` secara eksplisit (SEC-PB-001, diperbaiki) — sebelumnya jatuh ke `hasRole("ADMIN")` sehingga kontrak publik tidak berfungsi | Kontrak `04-API-SPEC.yaml` menetapkan `security: []` |
+| Verifikasi email | Invite token UUID (122 bit entropi), kadaluwarsa 24 jam, single-use (`used_at`) | Pembuktian kepemilikan email |
+| Forgot-password anti-enumerasi | Respons identik untuk email ada/tidak ada; email tidak dikirim jika akun tidak ada | Mencegah enumerasi akun |
+| Reset token | UUID, kadaluwarsa 1 jam, single-use; **semua sesi & refresh token dicabut** saat reset berhasil | Token curi tidak bisa diperpanjang setelah reset |
+| Rate limit pada endpoint publik | `/v1/auth/*` termasuk register/forgot-password/reset-password mengikuti limiter yang sama | Mencegah brute force & penyalahgunaan endpoint publik |
+
+### Redis Rate Limiting & Token Revocation
+
+| Kontrol | Detail | Alasan |
+|---|---|---|
+| Distributed rate limit | Counter di Redis (Lua INCR+EXPIRE atomik), bukan memori per instance | Batas benar-benar berlaku lintas instance |
+| Fail-open saat Redis mati | Request tetap dilayani + log WARN (ADR-0030) | Ketersediaan diutamakan; ini risiko residu yang disengaja |
+| Access token blocklist | `revoked_access_tokens` keyed by `jti`; `RevokedAccessTokenFilter` cek sebelum Bearer validation | Cabut token curi seketika, tidak tunggu TTL 15 menit |
+| Entri `all:user:{id}` | ADMIN cabut seluruh token pengguna dengan satu entri; filter cek `sub` claim | Response insiden lebih cepat |
+
+### Temuan SEC Package B & Status
+
+| ID | Temuan | Severity | Status |
+|----|--------|----------|--------|
+| SEC-PB-001 | Endpoint publik Package B jatuh ke `hasRole("ADMIN")` (broken function-level authorization) | Sedang (fungsi publik mati, bukan bypass) | **Diperbaiki** — `permitAll` eksplisit di `SecurityConfig` |
+| SEC-PB-002 | Backup code yang ditampilkan adalah potongan hash, bukan plain code → recovery gagal | Sedang (akun terkunci bila perangkat hilang) | **Diperbaiki** — plain code & hash dihasilkan sekaligus; regression test `startEnrollment_plainBackupCode_matchesStoredHash` |
+| BUG-PB-001 | `redisRateLimiter` tidak bisa di-autowire (primitive `long`) → seluruh context gagal | Kritis (semua endpoint mati) | **Diperbaiki** — `@Bean` factory di `RedisConfig` |
+| BUG-PB-002 | MFA tidak di-enforce di login (control bypass) | Tinggi | **Diperbaiki** — challenge flow + tenant binding |
+
+### Risiko Residu Package B (diterima, bukan "aman 100%")
+
+- Challenge token bisa dipakai ulang dalam jendela 5 menit dengan OTP berbeda, tetapi kode TOTP hanya valid ~90 detik (±1 step) — jendela sempit.
+- SMTP masih **log-only**. Email verifikasi/reset tidak dikirim sungguhan; konfigurasi SendGridProduction tetap tanggung jawab operator (lihat `07-DEPLOYMENT.md` §19).
+- Secret TOTP disimpan plaintext di kolom `mfa_devices.secret_key` (Base32). Jika database bocor, penyerang mendapat secret TOTP. Mitigasi: enkripsi at-rest atau KMS — **belum diimplementasikan**, dicatat sebagai utang teknis keamanan.
+- Redis fail-open: saat Redis down, tidak ada rate limiting.
+- Endpoint Package B belum punya integration test khusus level HTTP (status code + skema) — baru unit & context test.
+
+Dalam cakupan yang diperiksa (kode Package B, konfigurasi SecurityConfig, filter chain, kontrak API), tidak ditemukan kerentanan High/Critical yang belum diperbaiki. Hal di atas adalah batas dan risiko residu yang diterima secara eksplisit.
+
+---
+
 ## 5. Pelaporan Kerentanan
 
 Lihat [`SECURITY.md`](../SECURITY.md) di root repositori.
