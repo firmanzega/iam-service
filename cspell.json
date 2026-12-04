@@ -80,7 +80,8 @@
     "Configurer",
     "configurer",
     "Customizers",
-    "newsecret"
+    "newsecret",
+    "Dockerised"
   ],
   "ignorePaths": [
     "node_modules/**",

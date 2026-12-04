@@ -3,6 +3,13 @@
 Dokumen ini berisi apa yang harus dilakukan ketika sesuatu bermasalah. Ini
 bukan panduan konfigurasi, tapi panduan tindakan.
 
+> **Catatan (2026-12-04):** production tidak lagi menjalankan PostgreSQL di
+> container `iam-service-db`. Perintah lama berbentuk
+> `docker exec iam-service-db psql -U user_osprey -d db_osprey` dipertahankan
+> sebagai catatan sejarah. Untuk kondisi sekarang (PostgreSQL 17 di host Debian,
+> database `iam_service_prod`, owner `iam_prod`) pakai:
+> `sudo -u postgres psql -d iam_service_prod`.
+
 ---
 
 ## 1. Diagnosis Cepat
@@ -19,7 +26,7 @@ curl -s http://localhost:8080/actuator/health
 #   java -jar target/iam-service-0.0.1-SNAPSHOT.jar > app.log 2>&1
 
 # Riwayat migrasi database
-docker exec iam-service-db psql -U user_osprey -d db_osprey \
+sudo -u postgres psql -d iam_service_prod \
   -c "select version, description, success from flyway_schema_history order by installed_rank;"
 ```
 

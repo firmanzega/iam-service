@@ -23,11 +23,11 @@ keluarannya bisa dipakai sebagai acuan.
 
 ## 1. Persiapan
 
-### Jalankan database
+### Pastikan database pengembangan bisa diakses
 
-```bash
-docker compose up -d
-```
+Profil `dev` memakai PostgreSQL yang dikelola sendiri di `192.168.18.200:5432`
+(database `iam_service_dev`, user `iam_dev`). Tidak ada container database yang
+perlu dinyalakan. Pastikan blok `POSTGRES_DEV_*` di `.env` sudah terisi.
 
 ### Jalankan aplikasi
 
@@ -570,7 +570,7 @@ Panggil endpoint yang dilindungi tanpa token, lalu periksa agregatnya:
 ```bash
 curl -i http://localhost:8080/v1/users
 
-docker exec iam-service-db psql -U user_osprey -d db_osprey -c \
+psql "host=192.168.18.200 port=5432 dbname=iam_service_dev user=iam_dev" -c \
   "select window_start, http_method, reason, rejection_count
      from security_rejection_stats order by window_start desc limit 5;"
 ```
@@ -609,30 +609,38 @@ supaya penyerang tidak bisa membuat tabel membengkak dengan path acak.
 
 | Gejala | Penyebab dan solusi |
 |---|---|
-| `Failed to configure a DataSource` | PostgreSQL belum jalan. Jalankan `docker compose up -d` |
+| `Failed to configure a DataSource` | PostgreSQL tidak terjangkau. Cek blok `POSTGRES_DEV_*` di `.env` dan pastikan `psql "host=192.168.18.200 port=5432 dbname=iam_service_dev user=iam_dev"` berhasil |
 | `iam.jwt.secret minimal 32 byte` | `JWT_SECRET` di `.env` kosong atau terlalu pendek. Isi dengan `openssl rand -base64 48` |
 | `Could not resolve placeholder` | Variabel di `.env` belum lengkap. Bandingkan dengan `.env.example` |
-| `Validate failed: Migrations have failed validation` | Migrasi di database tidak sama dengan berkas di `src/main/resources/db/migration`. Untuk database pengembangan yang sudah lama, jalankan `.\mvnw.cmd flyway:repair` atau hapus volume Docker dan mulai ulang |
+| `Validate failed: Migrations have failed validation` | Migrasi di database tidak sama dengan berkas di `src/main/resources/db/migration`. Untuk database pengembangan yang sudah lama, jalankan `.\mvnw.cmd flyway:repair` atau buat ulang database dev (lihat bagian Data lama tidak sinkron) |
 
 ### Login selalu gagal
 
 - Pastikan akun `admin` ada. Cek dengan:
   ```bash
-  docker exec iam-service-db psql -U user_osprey -d db_osprey -c "select username, active from users;"
+  psql "host=192.168.18.200 port=5432 dbname=iam_service_dev user=iam_dev" \
+    -c "select username, active from users;"
   ```
-- Kalau `admin` tidak ada, hapus database dan mulai ulang. Akun itu dibuat
-  otomatis saat aplikasi pertama kali jalan.
+- Kalau `admin` tidak ada, buat ulang database dev lalu jalankan aplikasi.
+  Akun itu dibuat otomatis saat aplikasi pertama kali jalan.
 
 ### Data lama tidak sinkron dengan kode
 
+Jalankan di server Debian, bukan di Windows:
+
 ```bash
-docker compose down -v
-docker compose up -d
+sudo -u postgres psql -c 'DROP DATABASE iam_service_dev WITH (FORCE);'
+sudo -u postgres psql -c 'CREATE DATABASE iam_service_dev OWNER iam_dev;'
+```
+
+Lalu jalankan aplikasi lagi dari mesin pengembangan:
+
+```bash
 .\mvnw.cmd spring-boot:run
 ```
 
-Perintah `down -v` menghapus volume database, jadi seluruh data hilang dan
-dibuat ulang dari migrasi. **Jangan jalankan di server yang sudah berisi data
+Perintah `DROP DATABASE` menghapus seluruh data dev dan skema dibuat ulang dari
+migrasi. **Jangan jalankan terhadap `iam_service_prod` atau database berisi data
 asli.**
 
 ### Melihat log

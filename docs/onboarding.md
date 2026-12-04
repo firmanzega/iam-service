@@ -71,25 +71,32 @@ itu hanya diisi saat menguji rotasi kunci, seperti dijelaskan di
 
 ---
 
-## 4. Jalankan Database
+## 4. Siapkan Database
 
-```bash
-docker compose up -d
+PostgreSQL tidak lagi berjalan di dalam Docker, baik di dev maupun di prod.
+Profil `dev` terhubung ke PostgreSQL yang dikelola sendiri di mesin Debian.
+Isi blok berikut di `.env`:
+
+```ini
+POSTGRES_DEV_HOST=192.168.18.200
+POSTGRES_DEV_PORT=5432
+POSTGRES_DEV_DB=iam_service_dev
+POSTGRES_DEV_USER=iam_dev
+POSTGRES_DEV_PASSWORD=<password-dev>
 ```
 
-PostgreSQL berjalan di port `5433`. Skema dan data awal dibuat otomatis
-saat aplikasi pertama kali dijalankan, jadi belum ada yang perlu disiapkan
-manual.
+Skema dan data awal dibuat otomatis oleh migrasi Flyway saat aplikasi pertama
+kali dijalankan, jadi tidak ada container yang perlu dinyalakan manual.
 
-Cek database-nya hidup:
+Cek koneksi database sebelum menjalankan aplikasi:
 
 ```bash
-docker ps
+psql "host=192.168.18.200 port=5432 dbname=iam_service_dev user=iam_dev"
 ```
 
-Kalau mau database yang benar-benar bersih dari awal, `docker compose down -v`
-lalu `docker compose up -d`. Perintah itu menghapus seluruh data, jadi jangan
-dijalankan di server sungguhan.
+Kalau mau database yang benar-benar bersih dari awal, buat ulang database
+tersebut lewat `psql` di server Debian. Jangan jalankan `DROP DATABASE` di
+server produksi.
 
 Database ini hanya dipakai saat aplikasi dijalankan. Pengujian integrasi
 memakai container sendiri lewat Testcontainers, jadi data pengembangan tidak
@@ -149,8 +156,8 @@ umum.
 
 Pengujian integrasi memakai **Testcontainers**. Satu container PostgreSQL 16
 dibuat sekali per proses pengujian dan dimatikan otomatis setelah selesai.
-Database pengembangan di port `5433` tidak dipakai, dan berkas `.env` tidak
-diperlukan untuk pengujian. Syaratnya hanya Docker yang sedang berjalan.
+Database pengembangan di `192.168.18.200:5432` tidak dipakai, dan berkas `.env`
+tidak diperlukan untuk pengujian. Syaratnya hanya Docker yang sedang berjalan.
 
 Unduhan image pertama kali bisa memakan waktu satu sampai dua menit. Setelah
 image tersimpan lokal, pengujian berikutnya jauh lebih cepat.

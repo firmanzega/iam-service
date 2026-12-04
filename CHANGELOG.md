@@ -15,6 +15,9 @@ Admin MFA disable (US-B1-04, Package B): `POST /v1/users/{id}/mfa/disable` (ADMI
 - G-MFA-001 (ditemukan Tahap 6 QA): endpoint di atas mengembalikan **403** untuk target user yang tidak dikenal, sedangkan `docs/04-API-SPEC.yaml` menjanjikan **404**. Root cause: `findByUserId()` kosong baik untuk "user tidak ada" maupun "MFA tidak aktif". Diperbaiki via Option A: service sekarang memeriksa `userRepository.findById(targetUserId, tenantId)` terlebih dahulu → `USER_NOT_FOUND` → HTTP 404 untuk user tidak dikenal; `FORBIDDEN_ACTION` → HTTP 403 hanya bila MFA tidak aktif atau target ada di tenant lain. Gap telah ditutup; kode cocok dengan API spec.
 - Security audit Tahap 7 selesai: OWASP Top 10, IDOR, kebocoran secret, dan dependensi ditinjau; tidak ada High/Critical baru. Risiko residu SEC-01, SEC-02, access token 15-min window, rate limiter per instance, 401 actor tracing, dan hash chain diterima dan didokumentasikan di `docs/07-DEPLOYMENT.md` §9.
 
+### Konfigurasi
+- PostgreSQL tidak lagi dijalankan lewat Docker di dev maupun prod. `docker-compose.yml` hanya memuat layanan aplikasi; database dikelola sendiri di Debian (dev `192.168.18.200:5432/iam_service_dev`, prod `host.docker.internal:5432/iam_service_prod`). Bawaan `POSTGRES_PORT` menjadi `5432` (sebelumnya `5433`), `scripts/backup-postgres.sh` dan `scripts/restore-postgres.sh` memakai koneksi host sebagai jalur utama, dan README, onboarding, manual-testing, runbook, deployment, serta SEC-01 di `docs/07-DEPLOYMENT.md` diselaraskan dengan kondisi baru.
+
 ### Verifikasi
 - `mvn verify`: **448 test hijau** (ditambah `UserMfaDisableIntegrationTest` 5 kasus dan tes mutasi `disableMfaForUser_unknownTargetUser_throwsNotFound`), 0 Checkstyle, 0 SpotBugs, JaCoCo lolos, SBOM CycloneDX 1.6.
 - Tes mutasi BUGB-PB-001/002 dan G-MFA-001 membuktikan suite mendeteksi regresi (bukan hijau permanen).

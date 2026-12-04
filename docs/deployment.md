@@ -359,19 +359,16 @@ Ciri image yang dihasilkan:
 ```bash
 docker build -t iam-service:latest .
 
-docker run --rm -p 9090:9090 \
-  -e JWT_SECRET="$JWT_SECRET" \
-  -e POSTGRES_HOST=host.docker.internal \
-  -e POSTGRES_PORT=5433 \
-  -e POSTGRES_DB=iam_db \
-  -e POSTGRES_USER=iam_user \
-  -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
+docker run --rm -p 127.0.0.1:9090:9090 \
+  --env-file .env \
+  --add-host=host.docker.internal:host-gateway \
   iam-service:latest
 ```
 
-`docker-compose.yml` di repositori **hanya menjalankan PostgreSQL**, bukan
-layanan ini. Kalau ingin menjalankan keduanya sekaligus, tambahkan layanan
-`iam-service` pada berkas compose dengan `image` hasil build di atas.
+`docker-compose.yml` di repositori **hanya menjalankan layanan aplikasi**, bukan
+PostgreSQL. Database dikelola sendiri di host Debian, sehingga container
+membutuhkan `POSTGRES_HOST=host.docker.internal` dan `POSTGRES_PORT=5432` di
+`.env` plus pemetaan `--add-host` di atas.
 
 GitHub Actions membangun image pada setiap push dan pull request, tetapi tidak
 mendorongnya ke registri mana pun. Repositori ini belum memiliki registri
@@ -400,14 +397,15 @@ Dua skrip tersedia di `scripts/`:
 | `backup-postgres.sh` | Membuat cadangan format custom dengan `pg_dump` |
 | `restore-postgres.sh` | Memulihkan cadangan dan menimpa objek dengan nama sama |
 
-Keduanya bisa memakai `pg_dump`/`pg_restore` yang terpasang di mesin, atau
-menjalankannya di dalam container database. Mode container lebih praktis kalau
-server hanya punya Docker:
+Keduanya memakai `pg_dump`/`pg_restore` yang terpasang di mesin dan menyambung
+ke PostgreSQL di host (port `5432`). Mode container masih tersedia lewat
+`BACKUP_DOCKER_CONTAINER`, tetapi bukan cara utama:
 
 ```bash
-export BACKUP_DOCKER_CONTAINER=iam-service-db
-export POSTGRES_DB=iam_db
-export POSTGRES_USER=iam_user
+export POSTGRES_HOST=localhost
+export POSTGRES_PORT=5432
+export POSTGRES_DB=iam_service_prod
+export POSTGRES_USER=iam_prod
 export POSTGRES_PASSWORD=rahasia
 
 scripts/backup-postgres.sh cadangan/iam-$(date +%Y%m%d).dump
@@ -427,8 +425,9 @@ Hal yang perlu diperhatikan:
 - Contoh jadwal harian dengan cron:
 
   ```cron
-  0 2 * * * cd /srv/iam-service && BACKUP_DOCKER_CONTAINER=iam-service-db \
-    POSTGRES_DB=iam_db POSTGRES_USER=iam_user POSTGRES_PASSWORD=... \
+  0 2 * * * cd /srv/iam-service && \
+    POSTGRES_HOST=localhost POSTGRES_PORT=5432 \
+    POSTGRES_DB=iam_service_prod POSTGRES_USER=iam_prod POSTGRES_PASSWORD=... \
     scripts/backup-postgres.sh /srv/cadangan/iam-$(date +\%Y\%m\%d).dump
   ```
 

@@ -128,11 +128,11 @@ Deploy order: **backup → apply migrations on one instance (or stop others) →
 
 Access tokens issued before migration remain valid; `X-Organization-ID` is a new **required** header on login/refresh, so clients must be updated before or at deploy time (see §10).
 
-**Know which database is production.** The production database is `db_osprey_prod` (owner `iam_user_prod`) inside the `iam-service-db` container, reached from the app through `host.docker.internal:5433`. The same PostgreSQL instance also hosts `db_osprey`, which is a **stale leftover** (schema stops at V11, dev seed data, no `OPS` role). Running SQL against `db_osprey` by mistake silently "succeeds" while production is untouched. Always confirm the target first:
+**Know which database is production.** Production uses a self-managed PostgreSQL 17 instance on the Debian host, database `iam_service_prod` (owner `iam_prod`), reached from the app container through `host.docker.internal:5432`. The legacy `iam-service-db` container and `db_osprey_prod` database are **retired**; the older `db_osprey` database is a stale leftover and must never receive production SQL. Running SQL against the wrong database silently "succeeds" while production is untouched. Always confirm the target first:
 
 ```sql
 SELECT current_database(), (SELECT max(version::numeric) FROM flyway_schema_history) AS schema_version;
--- expected for production: db_osprey_prod | 12
+-- expected for production: iam_service_prod | 18
 ```
 
 ---
@@ -143,7 +143,7 @@ Scripts in `scripts/`:
 - `backup-postgres.sh` — custom format backup with `pg_dump`, prints SHA-256
 - `restore-postgres.sh` — restores backup, rejects without `--yes`
 
-Both can run inside the database container or via PostgreSQL client on the host. Test recovery to a separate database periodically. No cron example is committed in this repository yet — the GitHub Actions restore drill (`.github/workflows/restore-drill.yml`) is the reference implementation of a scheduled backup-verify cycle.
+Both default to a PostgreSQL client on the host (port `5432`); the container mode (`BACKUP_DOCKER_CONTAINER`) is now a fallback for legacy setups. Test recovery to a separate database periodically. No cron example is committed in this repository yet — the GitHub Actions restore drill (`.github/workflows/restore-drill.yml`) is the reference implementation of a scheduled backup-verify cycle.
 
 Automated restore test runs in GitHub Actions (`.github/workflows/restore-drill.yml`): back up → delete data → restore → verify rows, indexes, and unique constraints.
 
@@ -173,7 +173,7 @@ Full audit across the repository (OWASP Top 10, IDOR, secret leakage, dependenci
 
 | Risk | Acceptance reason |
 |--------|-----------------|
-| SEC-01: database port `5433` published on all host interfaces (`0.0.0.0:5433->5432`), reachable from the LAN; host firewall has no deny rule (Docker Desktop Backend rule allows Any/Any on Public profile). Postgres `pg_hba` offers password-only auth to the world on that port | Accepted 2026-11-16 by Boss: deployment is internal-only, not public; app and DB share the host. Closure plan when going public/cloud: unify app+db on one Docker network and stop publishing 5433 (see WORKLOG SEC-01). Minimum interim control: strong, unique `POSTGRES_PASSWORD` |
+| SEC-01: database port exposed on all host interfaces | **Closed 2026-12-04.** The Dockerised database was removed; PostgreSQL 17 now runs on the Debian host at `127.0.0.1`/LAN only, with no container port publishing. UFW allows 5432 only from `192.168.18.0/24` (pgAdmin) and `172.17.0.0/16` (Docker bridge); `pg_hba.conf` uses `scram-sha-256` for those two ranges. Residual: LAN hosts inside `192.168.18.0/24` can still attempt password authentication, so a strong unique `POSTGRES_PASSWORD` remains mandatory |
 | SEC-02: `/actuator/prometheus` exposed without token (`permitAll`) on `192.168.18.250:9090`, reachable on the LAN (verified 2026-11-16: anonymous GET returns 200, ~50 KB body) | Accepted 2026-11-16 by Boss (Option 1 of v1.1.0 scope): LAN-internal, must not be routed to public networks; OIDC/basic-auth options rejected as overkill for a single host. Closure plan: restrict scraper source IP via Windows Firewall rule or reverse proxy with auth |
 | Access token cannot be revoked instantly | Maximum 15-minute window; direct access token revocation requires a central revocation list that does not exist yet |
 | Rate limiter per instance | Gateway mitigation; per-account account lock still works |
@@ -422,7 +422,7 @@ further defect can exist.
 
 | ID | Residual | Disposition |
 |----|----------|-------------|
-| SEC-01 | DB port 5433 published on all host interfaces with password auth | Accepted; internal-only deployment; closure plan in §7/WORKLOG |
+| SEC-01 | DB port previously published on all host interfaces with password auth | Closed 2026-12-04: Dockerised DB removed, PostgreSQL 17 on the Debian host, UFW restricts 5432 to LAN and Docker bridge only |
 | SEC-02 | `/actuator/prometheus` anonymously reachable on internal network | Accepted; internal scraper only |
 | CRED-01 | DB password value appeared in the session transcript | Rotation declined by Boss; procedure documented in handoff |
 | DOC-01 | 3 pre-existing cspell word flags in ADR-0020/0021 | Accepted; documentation-only |

@@ -9,8 +9,10 @@
 #   POSTGRES_DB=iam_db POSTGRES_USER=iam_user POSTGRES_PASSWORD=rahasia \
 #     scripts/restore-postgres.sh berkas.dump --yes
 #
-# Untuk database yang berjalan di dalam container:
-#   BACKUP_DOCKER_CONTAINER=iam-service-db \
+# Bawaan mengarah ke PostgreSQL yang dikelola sendiri di host (port 5432).
+# Untuk database yang kebetulan berjalan di dalam container, isi
+# BACKUP_DOCKER_CONTAINER; jalur itu hanya cadangan, bukan cara utama:
+#   BACKUP_DOCKER_CONTAINER=nama-container \
 #     POSTGRES_DB=iam_db POSTGRES_USER=iam_user POSTGRES_PASSWORD=rahasia \
 #     scripts/restore-postgres.sh berkas.dump --yes
 
@@ -20,7 +22,7 @@ DB_NAME="${POSTGRES_DB:-}"
 DB_USER="${POSTGRES_USER:-}"
 DB_PASSWORD="${POSTGRES_PASSWORD:-}"
 DB_HOST="${POSTGRES_HOST:-localhost}"
-DB_PORT="${POSTGRES_PORT:-5433}"
+DB_PORT="${POSTGRES_PORT:-5432}"
 CONTAINER="${BACKUP_DOCKER_CONTAINER:-}"
 
 DUMP=""

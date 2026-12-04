@@ -338,7 +338,7 @@ Accepted residuals (Boss decision, not defects found in this increment):
 
 | ID | Residual | Impact |
 |----|----------|--------|
-| SEC-01 | DB port 5433 published on all host interfaces, password auth | Internal-only deployment; closure plan documented |
+| SEC-01 | DB port previously published on all host interfaces, password auth | Closed 2026-12-04: self-managed PostgreSQL 17 on Debian, UFW restricts 5432 to LAN and Docker bridge |
 | SEC-02 | `/actuator/prometheus` anonymously reachable on internal network | Internal scraper only |
 | CRED-01 | DB password value appeared in the session transcript; rotation declined | Accepted by Boss; procedure documented in final handoff |
 | DOC-01 | 3 pre-existing cspell word flags in ADR-0020/0021 | Documentation-only, outside this increment |

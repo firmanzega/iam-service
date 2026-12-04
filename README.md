@@ -110,6 +110,9 @@ Permintaan
 cp .env.example .env
 ```
 
+Untuk profil `dev`, isi blok `POSTGRES_DEV_*` (host, port, nama database, user,
+dan password). Profil `prod` memakai blok `POSTGRES_*` dan hanya diisi di server.
+
 Isi `JWT_SECRET` dengan kunci acak sepanjang minimal 32 byte:
 
 ```bash
@@ -127,14 +130,21 @@ berlakunya habis, sehingga pengguna tidak perlu login ulang. Setelah masa
 transisi selesai, kosongkan lagi `JWT_SECRET_PREVIOUS`. Prosedur lengkapnya ada
 di [`docs/deployment.md`](docs/deployment.md).
 
-### 2. Jalankan database
+### 2. Siapkan database PostgreSQL
 
-```bash
-docker compose up -d
-```
+Repositori ini tidak menjalankan PostgreSQL di dalam Docker, baik di dev maupun
+di prod. Profil `dev` membaca database dari variabel `POSTGRES_DEV_*`:
 
-PostgreSQL akan berjalan di port `5433`. Skema dan data awal dibuat otomatis oleh
-migrasi Flyway saat aplikasi pertama kali dijalankan.
+| Variabel | Bawaan |
+|---|---|
+| `POSTGRES_DEV_HOST` | `192.168.18.200` |
+| `POSTGRES_DEV_PORT` | `5432` |
+| `POSTGRES_DEV_DB` | `iam_service_dev` |
+| `POSTGRES_DEV_USER` | `iam_dev` |
+| `POSTGRES_DEV_PASSWORD` | wajib diisi di `.env` |
+
+Skema dan data awal dibuat otomatis oleh migrasi Flyway saat aplikasi pertama
+kali dijalankan. Tidak ada container database yang perlu dinyalakan.
 
 ### 3. Jalankan aplikasi
 
@@ -178,19 +188,16 @@ sehingga akun administrator dev tidak pernah ikut aktif.
 ```bash
 docker build -t iam-service:latest .
 
-docker run --rm -p 9090:9090 \
-  -e JWT_SECRET="$(openssl rand -base64 48)" \
-  -e POSTGRES_HOST=host.docker.internal \
-  -e POSTGRES_PORT=5433 \
-  -e POSTGRES_DB=db_osprey \
-  -e POSTGRES_USER=user_osprey \
-  -e POSTGRES_PASSWORD=ganti-dengan-password-anda \
+docker run --rm -p 127.0.0.1:9090:9090 \
+  --env-file .env \
+  --add-host=host.docker.internal:host-gateway \
   iam-service:latest
 ```
 
-Di Linux, `host.docker.internal` perlu diganti dengan alamat gateway container
-atau nama layanan database di jaringan Docker yang sama. Rincian deployment
-dan batasannya ada di [`docs/deployment.md`](docs/deployment.md).
+Berkas `.env` untuk container harus berisi `POSTGRES_HOST=host.docker.internal`
+dan `POSTGRES_PORT=5432`, karena PostgreSQL berjalan di host, bukan di jaringan
+Docker. Rincian deployment dan batasannya ada di
+[`docs/deployment.md`](docs/deployment.md).
 
 ---
 
@@ -205,8 +212,13 @@ export manual** untuk menjalankan aplikasi maupun pengujian.
 | `POSTGRES_DB` | ya | Nama database |
 | `POSTGRES_USER` | ya | Pengguna database |
 | `POSTGRES_PASSWORD` | ya | Kata sandi database |
-| `POSTGRES_HOST` | tidak | Bawaan `localhost` |
-| `POSTGRES_PORT` | tidak | Bawaan `5433` |
+| `POSTGRES_HOST` | tidak | Bawaan `localhost`; isi `host.docker.internal` saat aplikasi di container |
+| `POSTGRES_PORT` | tidak | Bawaan `5432` |
+| `POSTGRES_DEV_HOST` | tidak | Bawaan `192.168.18.200` (profil `dev`) |
+| `POSTGRES_DEV_PORT` | tidak | Bawaan `5432` (profil `dev`) |
+| `POSTGRES_DEV_DB` | tidak | Bawaan `iam_service_dev` (profil `dev`) |
+| `POSTGRES_DEV_USER` | tidak | Bawaan `iam_dev` (profil `dev`) |
+| `POSTGRES_DEV_PASSWORD` | ya (profil `dev`) | Kata sandi database pengembangan |
 | `JWT_SECRET` | ya | Kunci penanda tangan token, minimal 32 byte |
 | `JWT_SECRET_PREVIOUS` | tidak | Kunci sebelumnya yang masih diterima selama rotasi. Kosongkan pada operasi normal |
 | `CORS_ALLOWED_ORIGINS` | tidak | Origin frontend yang diizinkan, pisahkan dengan koma |
@@ -359,8 +371,8 @@ yang bisa langsung dijalankan dari HTTP Client bawaan IntelliJ.
 
 Pengujian integrasi memakai **Testcontainers**: satu container PostgreSQL 16
 dibuat sekali per proses pengujian, lalu dimatikan otomatis. Database
-pengembangan di port `5433` tidak disentuh, dan berkas `.env` tidak diperlukan
-untuk pengujian. Yang dibutuhkan hanya Docker yang sedang berjalan.
+pengembangan di `192.168.18.200:5432` tidak disentuh, dan berkas `.env` tidak
+diperlukan untuk pengujian. Yang dibutuhkan hanya Docker yang sedang berjalan.
 
 | Jenis | Cakupan |
 |---|---|
