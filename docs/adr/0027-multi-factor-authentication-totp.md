@@ -1,6 +1,6 @@
 # ADR-0027: Multi-Factor Authentication with TOTP
 
-**Status:** Proposed
+**Status:** Accepted — 2026-12-04, deployed as `iam-service:1.3.1` at `https://api.fzsolution.my.id`
 **Date:** 2026-11-30
 **Author:** solution-architect
 **Feature:** B1 — MFA (TOTP per RFC 6238)

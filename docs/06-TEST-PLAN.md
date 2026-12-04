@@ -339,7 +339,7 @@ Accepted residuals (Boss decision, not defects found in this increment):
 | ID | Residual | Impact |
 |----|----------|--------|
 | SEC-01 | DB port previously published on all host interfaces, password auth | Closed 2026-12-04: self-managed PostgreSQL 17 on Debian, UFW restricts 5432 to LAN and Docker bridge |
-| SEC-02 | `/actuator/prometheus` anonymously reachable on internal network | Internal scraper only |
+| SEC-02 | `/actuator/prometheus` anonymously reachable | Closed 2026-12-04: Cloudflare WAF rule blocks `/actuator/*` except `/actuator/health` on `api.fzsolution.my.id`; verified `prometheus=403`, `health=200` from a carrier network |
 | CRED-01 | DB password value appeared in the session transcript; rotation declined | Accepted by Boss; procedure documented in final handoff |
 | DOC-01 | 3 pre-existing cspell word flags in ADR-0020/0021 | Documentation-only, outside this increment |
 | PERF-01 | No load/soak test has been executed | Soak v1.1.3 continues under Boss observation |

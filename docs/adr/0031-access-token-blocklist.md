@@ -1,6 +1,6 @@
 # ADR-0031: Access Token Blocklist for Instant Revocation
 
-**Status:** Proposed
+**Status:** Accepted — 2026-12-04, deployed as `iam-service:1.3.1` at `https://api.fzsolution.my.id`
 **Date:** 2026-11-30
 **Author:** solution-architect
 **Feature:** B5 — Access token blocklist (instant revocation)

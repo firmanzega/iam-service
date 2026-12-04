@@ -1,6 +1,6 @@
 # ADR-0028: Self-registration with Email Verification
 
-**Status:** Proposed
+**Status:** Accepted — 2026-12-04, deployed as `iam-service:1.3.1`. Email delivery is `log-only` in production until Brevo SMTP credentials are configured
 **Date:** 2026-11-30
 **Author:** solution-architect
 **Feature:** B2 — Self-registration + email verification

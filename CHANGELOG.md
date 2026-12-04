@@ -7,7 +7,9 @@ dan proyek ini memakai [semantik versi](https://semver.org/lang/bahasa/).
 
 ---
 
-## [1.3.1] - 2026-12-04 (belum dirilis)
+## [1.3.1] - 2026-12-04
+
+Rilis publik pertama Package B di `https://api.fzsolution.my.id` (Cloudflare Tunnel ke `127.0.0.1:9090`, PostgreSQL 17 di host Debian, image `iam-service:1.3.1`).
 
 Admin MFA disable (US-B1-04, Package B): `POST /v1/users/{id}/mfa/disable` (ADMIN only) menonaktifkan TOTP MFA pada pengguna lain dalam tenant yang sama, mencabut seluruh sesi dan token refresh target, dan mencatat `MFA_DISABLED_BY_ADMIN` ke audit log. Service-level method `MfaService.disableMfaForUser()` kini diekspos lewat endpoint dengan matcher `hasRole("ADMIN")` eksplisit di `SecurityConfig`.
 
@@ -18,13 +20,19 @@ Admin MFA disable (US-B1-04, Package B): `POST /v1/users/{id}/mfa/disable` (ADMI
 ### Konfigurasi
 - PostgreSQL tidak lagi dijalankan lewat Docker di dev maupun prod. `docker-compose.yml` hanya memuat layanan aplikasi; database dikelola sendiri di Debian (dev `192.168.18.200:5432/iam_service_dev`, prod `host.docker.internal:5432/iam_service_prod`). Bawaan `POSTGRES_PORT` menjadi `5432` (sebelumnya `5433`), `scripts/backup-postgres.sh` dan `scripts/restore-postgres.sh` memakai koneksi host sebagai jalur utama, dan README, onboarding, manual-testing, runbook, deployment, serta SEC-01 di `docs/07-DEPLOYMENT.md` diselaraskan dengan kondisi baru.
 
+### Rilis
+- Terpasang di production `2026-12-04` sebagai `iam-service:1.3.1`, terbuka ke internet lewat `https://api.fzsolution.my.id` (Cloudflare Tunnel; container hanya listen di `127.0.0.1:9090`, restart policy `unless-stopped`).
+- Smoke test dari jaringan seluler: `health=200`, `roles=401`, `swagger=404`, `prometheus=403`.
+- **SEC-01 dan SEC-02 ditutup.** SEC-01: PostgreSQL tidak lagi dipublikasikan lewat Docker; UFW membatasi port 5432 ke LAN dan bridge Docker. SEC-02: WAF Custom Rule di zona `fzsolution.my.id` memblokir seluruh path `/actuator` kecuali `/actuator/health`. Catatan: penegakan SEC-02 berada di edge, jadi setiap perubahan route tunnel wajib diuji ulang.
+- Risiko yang dibawa: Redis belum ada (rate limiter fail-open; health indicator Redis dimatikan via `MANAGEMENT_HEALTH_REDIS_ENABLED=false`), email `log-only` (Brevo belum dikonfigurasi), backup harian belum dikonfirmasi berjalan, single instance, secret TOTP plaintext di database. Rincian di `docs/07-DEPLOYMENT.md` §20.
+
 ### Verifikasi
 - `mvn verify`: **448 test hijau** (ditambah `UserMfaDisableIntegrationTest` 5 kasus dan tes mutasi `disableMfaForUser_unknownTargetUser_throwsNotFound`), 0 Checkstyle, 0 SpotBugs, JaCoCo lolos, SBOM CycloneDX 1.6.
 - Tes mutasi BUGB-PB-001/002 dan G-MFA-001 membuktikan suite mendeteksi regresi (bukan hijau permanen).
 
 ---
 
-## [1.3.0] - 2026-11-30 (belum dirilis)
+## [1.3.0] - 2026-11-30 (tidak dirilis terpisah; digabung ke 1.3.1)
 
 Paket enhancement IAM (Package B): MFA TOTP, self-registration + email verification,
 forgot-password, distributed rate limiting, dan access token blocklist. Empat migrasi

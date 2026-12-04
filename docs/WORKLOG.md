@@ -4,22 +4,22 @@
 
 <!-- DO NOT REMOVE OR RENAME THESE 5 METADATA FIELDS -->
 - **Project Name:** iam-service
-- **Last Completed Stage:** **CR-EMAIL-BREVO-001 Tahap 1 BA completed 2026-12-02.** `docs/01-PRD.md` updated: Brevo SMTP relay replaces SendGrid; `IAM_NOTIFICATION_MODE=smtp|log-only` with fail-safe `log-only` default; two SMTP keys (`iam-service-dev`, `iam-service-prod`); no token/body in production logs; Brevo quota/domain/key-idle constraints; glossary and open decisions added.
-- **Next Active Stage:** Tahap 7 SEC — G-MFA-001 resolved via Option A (Tahap 4 BE): `MfaService.disableMfaForUser()` now returns 404 for unknown target user (`USER_NOT_FOUND`) and 403 for "MFA not enabled" (`FORBIDDEN_ACTION`), matching API spec. `docs/06-TEST-PLAN.md` §18, `docs/07-DEPLOYMENT.md` §9, and `CHANGELOG.md` [1.3.1] updated. Full suite **448 tests, 0 failures, BUILD SUCCESS**. Returning to Tahap 7 SEC for final sign-off.
-- **Active Skill to Load:** senior-security-engineer (Tahap 7)
-- **Last Updated:** 2026-12-04 (G-MFA-001 resolved Option A; state switch be -> sec)
+- **Last Completed Stage:** **v1.3.1 (Package B B1–B5) RELEASED 2026-12-04.** Deployed to production as `iam-service:1.3.1` and published at `https://api.fzsolution.my.id` (Cloudflare Tunnel to `127.0.0.1:9090`; self-managed PostgreSQL 17 on the Debian host, `iam_service_prod` via `host.docker.internal:5432`). Smoke from a carrier network: `health=200`, `roles=401`, `swagger=404`, `prometheus=403`. SEC-01 and SEC-02 closed; ADR-0027–0031 flipped to Accepted. Record: `docs/07-DEPLOYMENT.md` §20, `CHANGELOG.md` [1.3.1].
+- **Next Active Stage:** No stage running. Next work is a **Tahap 1 BA session** to scope B6–B10 (not approved, not started), plus four owner-side operational items listed in §3.
+- **Active Skill to Load:** senior-business-analyst (Tahap 1) once B6–B10 scoping starts
+- **Last Updated:** 2026-12-04 (v1.3.1 released; ADR-0027–0031 accepted; SEC-01/SEC-02 closed)
 
 ## 1. Key Decisions & Locked Artifacts
 - **v1.1.0 (`417e266`) deployed + rollback proven 2026-11-16.** CI+drill green; Flyway V12 auto-applied; OPS account `ops` created (Boss cred). HTTPS live (internal CA, `iam.osprey.service`); plain HTTP → 400. Grade **A-** (§12.4 item 7). DNS override + CA import to Windows Machine Root done 2026-11-16 (verify/sessions/CORS OK).
 - **2026-11-16 cloud roadmap (ba+sa, documentation only, no code):** cloud = shared multi-tenant SaaS, still **exploration, no concrete tenant**. Locked: (1) one codebase, config-driven (on-prem+cloud, ADR-0018 artifact rule); (2) Phase 1 onboarding = **admin-provisioned by OPS team** (not one person, Tafsir A: OPS global per deployment, never per tenant; on-prem via DBA SQL); (3) first tenant ADMIN bootstrapped **via endpoint post-tenant-creation** — not manual SQL (ADR-0020, built only when trigger: concrete tenant/go decision); (4) roles stay **global** — NO per-tenant custom roles; tenant app permissions self-managed by tenant apps (ADR-0021); (5) self-registration = Phase 2, gated (≥1 real tenant/customer asks); (6) email absent → known limitation (password reset admin-only); (7) public cloud exposure **requires WAF** (plan: Cloudflare; final vendor at first real deployment); (8) CORS same-origin. Docs: `01-PRD.md` §1/§4/§7, `adr/0020`, `adr/0021`; check-id & check-bahasa PASS.
 - **Roles locked:** `ADMIN`, `AUDITOR`, `USER`, `MANAGER` (tenant-assignable, tenant-scoped), `OPS` (global, deployment-operator only).
-- **Prod DB target (2026-11-20):** `db_osprey_prod` (owner `iam_user_prod`) in container `iam-service-db`; app reaches it via `host.docker.internal:5433`. The same instance also hosts `db_osprey` — a **stale leftover** (schema stops at V11, dev seed data, no `OPS` role). SQL run against `db_osprey` silently leaves prod untouched. Always check `current_database()` first.
+- **Prod DB target (2026-12-04):** self-managed PostgreSQL 17 on the Debian host, database `iam_service_prod` (owner `iam_prod`), reached from the app container via `host.docker.internal:5432`. UFW allows 5432 only from `192.168.18.0/24` and `172.17.0.0/16`. The Dockerised `iam-service-db` container and `db_osprey_prod` are retired; `db_osprey` is a stale leftover (schema stops at V11) and must never receive production SQL. Always check `current_database()` first.
 
 ## 2. Open Items / Next
 | Item | Owner | Note |
 |------|-------|------|
 | Push docs `01-PRD`, `adr/0020/0021`, `WORKLOG`; OPS handover §13; Cloud tooling (ADR-0020) on concrete tenant/go | Boss | DONE — `593f066`, `69bb77e`, `2b03998`; §13 DONE; PRD §7 closed 2026-12-04 (email default log-only + opsi Brevo SMTP); WAF final at deploy |
-| Soak v1.2.0; no load test; A/A+ closure (SEC-01, SEC-02, CRL, pen-test) | Boss | gates any A claim; decisions, no date |
+| Soak v1.3.1; no load test; A/A+ closure (CRL, pen-test, contract tests in CI, OTLP alert, measured RPO/RTO, published SBOM) | Boss | SEC-01 and SEC-02 closed 2026-12-04; remaining A/A+ gates are decisions, no date |
 
 - [2026-11-30 | sec] Tahap 7 SELESAI. Audit Package B menemukan 2 temuan nyata:
   SEC-PB-001 (endpoint publik register/forgot-password/reset-password jatuh ke
@@ -38,38 +38,23 @@
 
 ## 3. Exact Next Action (Start Here in New Session)
 
-**Package B (IAM Enhancements) — Status saat ini:**
+**v1.3.1 (Package B B1–B5) is live.** Deployed 2026-12-04 as `iam-service:1.3.1`, published at
+`https://api.fzsolution.my.id`. Full evidence in `docs/07-DEPLOYMENT.md` §20.
 
-- [DONE Tahap 1 BA] `docs/01-PRD.md` diperbarui dengan §3.11 Package B (B1–B5),
-  §4 Batasan diupdate, §5 Kriteria Terima diperluas, §7 Pertanyaan Terbuka diupdate.
-  Email provider: Brevo (SMTP relay); konfigurasi spesifik via env var, tidak di-commit.
-- [DRAFT Tahap 3 SA] ADR-0027–0031 sudah dibuat (status Proposed, belum approved);
-  `docs/03-ARCHITECTURE.md` dan `docs/04-API-SPEC.yaml` sudah diupdate untuk endpoint
-  Package B (MFA, register, forgot-password, token revoke); `docs/WORKLOG.md` diupdate.
-  Menunggu Boss approval scope Package B sebelum BE implementasi dimulai.
-- [DONE Tahap 4 BE] Semua 5 fitur (B1–B5) diimplementasikan dan VERIFY BERHASIL.
-  107 unit test (17 test class Package B + existing JwtKeyRingTest/RateLimitFilterTest) → 0 failures.
-  Checkstyle: 0 violations. SpotBugs: BugInstance 0 (12 EI_EXPOSE_REP2 exclusions
-  ditambahkan untuk Spring singleton collaborators; kode diubah utk menghilangkan
-  DLS_DEAD_LOCAL_STORE, ICAST, dan EI_EXPOSE_REP array/set via defensive copies).
-  JaCoCo: coverage-check LOLOS (semua class ≥80%). SBOM CycloneDX 1.6 generated.
-  BUILD SUCCESS. Semua migrasi V14/V16/V17/V18 tidak dijalankan di sini (butuh DB;
-  akan diverifikasi oleh integration test saat Docker tersedia).
-  Unit test baru: MfaServiceTest (12), RegistrationServiceTest (5),
-  PasswordResetServiceTest (5), MfaDeviceTest (6), RegistrationInviteTest (4),
-  PasswordResetTokenTest (4), RevokedAccessTokenTest (1), PackageBEntityTest (12),
-  PackageBAdapterTest (4), RedisRateLimiterTest (4), RevokedAccessTokenFilterTest (5),
-  PackageBControllerTest (10), PackageBDtoTest (5), RedisConfigTest (3),
-  SecurityConfigTest (4), SmtpNotificationAdapterTest (1).
-  Integration test (Testcontainers) tidak bisa dijalankan: Docker tidak tersedia di environment ini.
-- [PENDING Tahap 6 QA] Update `docs/06-TEST-PLAN.md`, test suite, coverage ≥80%.
-- [PENDING Tahap 7 SEC] Audit keamanan, `docs/security.md`, `docs/07-DEPLOYMENT.md`, pentest scope.
+**Owner-side items still open (none block the release):**
 
-Prioritas eksekusi: B1 MFA → B4 Redis rate limiting → B2 Self-registration → B3 Forgot password → B5 Access token blocklist.
+1. Confirm admin login through the public hostname (`POST /v1/auth/login`, header
+   `X-Organization-ID: org-default`). If 401, bootstrap the admin user via SQL with a bcrypt hash.
+2. Install `/etc/cron.daily/iam-backup` and run it once; verify a non-zero dump appears in
+   `/var/backups/iam/` with 7-day rotation. Scheduling is NOT yet confirmed.
+3. Configure Brevo SMTP, then switch `IAM_NOTIFICATION_MODE` from `log-only` to `smtp`.
+   Until then, self-registration and password-reset links only appear in container logs.
+4. Confirm `flyway_schema_history` highest version is `18` on prod (not re-read after deploy).
+5. Redis is absent: the rate limiter fails open and `MANAGEMENT_HEALTH_REDIS_ENABLED=false`
+   keeps health `UP`. ADR-0030 is implemented but not exercised in production.
 
-**Next:** Boss approved Package B scope B1–B5 (MFA → Redis rate limiting → Self-registration → Forgot password → Access token blocklist), ADR-0027–0031, email default log-only + opsi Brevo SMTP.
-Then: BA finalizes `docs/01-PRD.md` §7 (pertanyaan email mode ditandai TERJAWAB) → SA finalizes `03-ARCHITECTURE.md`, `04-API-SPEC.yaml`, ADR-0027–0031 → BE implements B1–B5 → QA tests → SEC audits/deploys.
-(Tahap 2 UI/UX and Tahap 5 Front-End are N/A — backend-only service.)
+**Next product work:** B6–B10 scope has NOT been discussed or approved. It needs a Tahap 1 BA
+session and explicit Boss approval before any code or migration is written.
 
 **Previous next action (CR-2):** SELESAI. CR-2 (tamper-evident audit hash v2) deployed
 to production 2026-11-26 as `iam-service:1.2.1`; smoke PASS. Freeze window executed
@@ -100,3 +85,6 @@ per `07-DEPLOYMENT.md` §18. Tidak ada tindakan lanjutan pada CR-2.
 - [2026-11-16 prev] DNS override live; CA imported Windows Machine Root; CORS verified (same-origin no ACAO by design; cross-origin allowlist OK; disallowed 403); Spring env-var canonical mapping fix (grade B+ → A-); PRD synced to v1.1.0 (sa→ba); Boss directive: BA switch needs explicit Boss confirmation.
 - [2026-11-25 | Tahap 3 -> 4 -> 6 -> 7] CR-2 executed end-to-end per Boss order: SA wrote ADR-0026 (tamper-evident `request_id` in hash v2); BE implemented V13 migration (`request_id` column + `audit_log_hash_v2` + trigger + sequential backfill), domain/infrastructure/application/adapter updates; QA added 6 test cases covering all 10 acceptance criteria (350/350 green); SEC updated `07-DEPLOYMENT.md` §18 (V13 purpose, security review row, maintenance window sequence) and CHANGELOG.md [1.2.0] CR-2 subsection. No new env var (reuses `IAM_MAINTENANCE_AUDIT_FREEZE`). No High/Critical finding. Committed f850052 (BE) + 576a44a (QA+SEC docs). Remaining: Owner deploys per §18 freeze window — Alasan: sequential hash backfill must not be corrupted by concurrent audit write; rollback only from pre-V13 DB backup.
 - [2026-11-26 | deploy] CR-2 deployed to production after a false start: `docker build -t iam-service:latest` alone did not affect the running container because `E:\prod\iam-deploy\app\docker-compose.prod.yml` pinned `image: iam-service:1.2.0`. Fix was a one-line tag change to `iam-service:latest` + `docker compose up -d app` (output `Recreating`, not `Running`). Root cause of the confusion: diagnosis assumed build == deploy; always verify `docker ps --format {{.Image}}` matches the rebuilt tag before concluding code is absent. Freeze could not be disabled via HTTP (login blocked 503 by default-deny) so it was turned off via `IAM_MAINTENANCE_AUDIT_FREEZE=false` env + restart — Alasan: default-deny freeze intentionally blocks all `/v1/**` including login; env flag is the documented escape hatch (07 §18.4 Option A).
+
+- [2026-12-04 | sec] v1.3.1 (Package B B1-B5) released to production as `iam-service:1.3.1` and published at `https://api.fzsolution.my.id` through Cloudflare Tunnel (origin `127.0.0.1:9090`; self-managed PostgreSQL 17, `iam_service_prod`). Smoke from a carrier network: health 200, roles 401, swagger 404, prometheus 403. SEC-01 and SEC-02 closed; the `/actuator` block is a zone-level WAF Custom Rule, so any tunnel route change must be re-tested. Docs updated: `07-DEPLOYMENT.md` section 20 release record, `06-TEST-PLAN.md` residual table, `CHANGELOG.md` [1.3.1]. Not verified: admin login on the public host, daily backup execution, flyway schema version. Alasan: close the release loop so repo and server tell the same story.
+- [2026-12-04 | switch sec -> sa] ADR-0027..0031 flipped from Proposed to Accepted with deployment evidence, because all five decisions are now live. ADR-0030 carries an explicit caveat: no Redis instance exists in production, so the Redis path is deployed but fails open. Alasan: Role Lock - ADR files belong to Tahap 3, so the status change needs the SA role.

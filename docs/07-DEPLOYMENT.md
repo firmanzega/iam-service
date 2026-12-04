@@ -174,7 +174,7 @@ Full audit across the repository (OWASP Top 10, IDOR, secret leakage, dependenci
 | Risk | Acceptance reason |
 |--------|-----------------|
 | SEC-01: database port exposed on all host interfaces | **Closed 2026-12-04.** The Dockerised database was removed; PostgreSQL 17 now runs on the Debian host at `127.0.0.1`/LAN only, with no container port publishing. UFW allows 5432 only from `192.168.18.0/24` (pgAdmin) and `172.17.0.0/16` (Docker bridge); `pg_hba.conf` uses `scram-sha-256` for those two ranges. Residual: LAN hosts inside `192.168.18.0/24` can still attempt password authentication, so a strong unique `POSTGRES_PASSWORD` remains mandatory |
-| SEC-02: `/actuator/prometheus` exposed without token (`permitAll`) on `192.168.18.250:9090`, reachable on the LAN (verified 2026-11-16: anonymous GET returns 200, ~50 KB body) | Accepted 2026-11-16 by Boss (Option 1 of v1.1.0 scope): LAN-internal, must not be routed to public networks; OIDC/basic-auth options rejected as overkill for a single host. Closure plan: restrict scraper source IP via Windows Firewall rule or reverse proxy with auth |
+| SEC-02: `/actuator/prometheus` exposed without token (`permitAll`) | **Closed 2026-12-04.** `api.fzsolution.my.id` now serves the app through Cloudflare Tunnel, and a WAF Custom Rule blocks every `/actuator` path except `/actuator/health` for that hostname. Verified from a mobile-carrier network: `prometheus=403`, `health=200`. The application config still uses `permitAll` (internal scraping contract unchanged); enforcement lives at the edge, so the residual that remains is "the WAF rule is the only control" — see the note in §20 |
 | Access token cannot be revoked instantly | Maximum 15-minute window; direct access token revocation requires a central revocation list that does not exist yet |
 | Rate limiter per instance | Gateway mitigation; per-account account lock still works |
 | 401 does not trace the actor | Requests without credentials can be sent by anyone; flood to audit_logs is riskier |
@@ -305,7 +305,7 @@ Current grade: **A-** (2026-11-16). All §12.4 mandatory criteria are met with e
 6. Deploy AND rollback both exercised against the real environment — DONE 2026-11-16 (1.1.0 → 1.0.1 → 1.1.0, all smoke-tested UP).
 7. §6 fully checked (HTTPS closed 2026-11-16: TLS in-app, internal CA, SAN `iam.osprey.service`; plain HTTP no longer served) + this file re-audited honestly — DONE 2026-11-16.
 
-Grade rule §12.1 confirms A- (lowest unmet criterion = A- criteria all met; A/A+ deliberately not claimed). **A and A+ remain blocked** by accepted residuals in §9 (SEC-01: DB port 5433 open to LAN; SEC-02: unauthenticated `/actuator/prometheus`, now served over TLS but still anonymous) and by §12.5/A items (env-installs: pen-test, contract tests in CI, OTLP in prod with ≥ one fired alert, measured RPO/RTO, published SBOM) — none of which are in scope for this release. Also not claimed: no load/performance test was run; v1.1.0 has been in production only since 2026-11-16 (smoke window); no third-party security audit.
+Grade rule §12.1 confirms A- (lowest unmet criterion = A- criteria all met; A/A+ deliberately not claimed). **A and A+ remain blocked** by §12.5/A items (env-installs: pen-test, contract tests in CI, OTLP in prod with ≥ one fired alert, measured RPO/RTO, published SBOM) — none of which are in scope for this release. Also not claimed: no load/performance test was run; v1.1.0 has been in production only since 2026-11-16 (smoke window); no third-party security audit.
 
 ---
 
@@ -396,7 +396,7 @@ HTTPS for the LAN deployment, terminated in the application itself (no reverse p
 
 **Operational notes**
 - Cert expiry: server cert 2029-02-18, CA 2036. Calendar a renewal before expiry; renewal = issue CSR from existing key or new key, sign with CA, re-export PKCS12, update `SERVER_SSL_KEYSTOREPASSWORD`, recreate container (same procedure as 2026-11-16).
-- `/actuator/prometheus` is unchanged: served over HTTPS now, still `permitAll` (see §9 SEC-02).
+- `/actuator/prometheus` is still `permitAll` in the app; public reachability is closed at the edge by the Cloudflare WAF rule (SEC-02 closed 2026-12-04, see §20).
 - `/v3/api-docs` remains 404 (Swagger disabled in prod).
 
 ---
@@ -423,7 +423,7 @@ further defect can exist.
 | ID | Residual | Disposition |
 |----|----------|-------------|
 | SEC-01 | DB port previously published on all host interfaces with password auth | Closed 2026-12-04: Dockerised DB removed, PostgreSQL 17 on the Debian host, UFW restricts 5432 to LAN and Docker bridge only |
-| SEC-02 | `/actuator/prometheus` anonymously reachable on internal network | Accepted; internal scraper only |
+| SEC-02 | `/actuator/prometheus` anonymously reachable | Closed 2026-12-04: Cloudflare WAF Custom Rule returns 403 for every `/actuator` path except `/actuator/health` on `api.fzsolution.my.id` |
 | CRED-01 | DB password value appeared in the session transcript | Rotation declined by Boss; procedure documented in handoff |
 | DOC-01 | 3 pre-existing cspell word flags in ADR-0020/0021 | Accepted; documentation-only |
 | PERF-01 | No load test executed | Soak v1.1.3 under Boss observation |
@@ -553,7 +553,7 @@ to be empty until a collector and backend are introduced.
 | PII exposure | `tenantId` is an internal numeric id, not organization name or user email; `requestId` is a random UUID |
 | Log injection | MDC values are generated by the server (UUID / tenant id / enum name), not copied from raw request input |
 | Thread-local leakage | Covered by `LoggingAdapterTest` and `TenantHeaderFilterMdcTest`; mutation proof confirmed both tests fail when cleanup is removed |
-| Actuator exposure | Unchanged: `/actuator/prometheus` remains `permitAll` (SEC-02 residual) and `/actuator/**` remains ADMIN-only |
+| Actuator exposure | App-side unchanged: `/actuator/prometheus` remains `permitAll` and other `/actuator/**` paths stay ADMIN-only. Public reachability closed at the edge by the WAF rule (SEC-02 closed 2026-12-04) |
 
 No High or Critical finding was identified in this scope. Not covered: a future
 log aggregator, tracing backend, or Service Center UI.
@@ -745,3 +745,65 @@ mvn verify    # 441 tests, Checkstyle 0, SpotBugs 0, JaCoCo passed
 Confirm on first boot: `flyway_schema_history` contains V14/V16/V17/V18;
 `GET /v1/auth/register` reachable without token (202); login with MFA-enabled
 account returns `mfaRequired=true` + `challengeToken`.
+
+---
+
+## 20. Release Record - v1.3.1 (Package B) Deployed 2026-12-04
+
+First public deployment of Package B. Environment: Debian host, application in
+Docker (`iam-service:1.3.1`, non-root 10001, restart policy `unless-stopped`,
+published only as `127.0.0.1:9090`), self-managed PostgreSQL 17 on the same host
+(`iam_service_prod`, owner `iam_prod`, `host.docker.internal:5432`), TLS and
+public ingress through Cloudflare Tunnel `srv-prd-01` at
+`https://api.fzsolution.my.id`. No inbound port is open on the router; the
+container port is reachable only from the host itself.
+
+### 20.1 Verified from outside the LAN (mobile-carrier network)
+
+| Check | Expected | Observed |
+|---|---|---|
+| `GET /actuator/health` | 200 | 200 |
+| `GET /v1/roles` without token | 401 | 401 |
+| `GET /swagger-ui.html` | 404 | 404 |
+| `GET /actuator/prometheus` | 403 | 403 |
+
+Host-side checks: `docker inspect` restart policy `unless-stopped`;
+`ss -lntp` shows `127.0.0.1:9090` only.
+
+### 20.2 Edge rule that closes SEC-02
+
+Cloudflare WAF Custom Rule (`fzsolution.my.id` zone), action **Block**:
+
+```
+(http.host eq "api.fzsolution.my.id" and starts_with(http.request.uri.path, "/actuator") and http.request.uri.path ne "/actuator/health")
+```
+
+The application keeps `/actuator/prometheus` on `permitAll` for internal
+scraping. Consequence: if the zone rule is deleted, disabled, or bypassed (for
+example by adding another public hostname in the tunnel without the same
+filter), the metrics endpoint becomes anonymous again. Any change to tunnel
+routes for this service must re-test `/actuator/prometheus` afterwards.
+
+### 20.3 Not verified in this release
+
+- `flyway_schema_history` was not re-read after the deploy. The image applies
+  V13-V18 on first boot and the service started with `health=UP`, but confirm
+  explicitly: `SELECT version, success FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 6;` expecting the highest version `18`.
+- Daily backup (`/etc/cron.daily/iam-backup`) has not been confirmed to have run
+  and to produce a non-zero dump under `/var/backups/iam/`.
+- Admin login through the public hostname has not been recorded as verified.
+
+### 20.4 Residual risks carried forward
+
+| Item | State |
+|---|---|
+| Redis absent | Rate limiter fails open; `MANAGEMENT_HEALTH_REDIS_ENABLED=false` keeps health `UP`. ADR-0030 is implemented in code but not exercised in production |
+| Email `IAM_NOTIFICATION_MODE=log-only` | Self-registration and password reset tokens are written to container logs, not delivered. Real users cannot complete those flows until Brevo SMTP is configured |
+| Metrics endpoint | Protected by the WAF rule alone (see 20.2) |
+| Single instance | Restart or deploy causes downtime; no load balancer |
+| TOTP secret at rest | `mfa_devices.secret_key` is Base32 plaintext; database backups are sensitive material |
+| Challenge token replay | MFA challenge JWT is replayable within its 5-minute TTL with a different OTP (~90 s OTP validity narrows the window) |
+
+Rollback: the previous image is retained as `iam-service:rollback-pre-b5`;
+Flyway Community has no down migrations, so a rollback that crosses V13-V18
+requires restoring the pre-deploy `pg_dump -Fc` backup.

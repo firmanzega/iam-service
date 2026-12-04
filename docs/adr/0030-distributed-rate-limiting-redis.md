@@ -1,6 +1,6 @@
 # ADR-0030: Distributed Rate Limiting with Redis
 
-**Status:** Proposed
+**Status:** Accepted — 2026-12-04, deployed as `iam-service:1.3.1`. No Redis instance exists in production yet, so the limiter runs in its documented fail-open mode (ADR §4); the Redis path itself has not been exercised in production
 **Date:** 2026-11-30
 **Author:** solution-architect
 **Feature:** B4 — Distributed rate limiting (Redis)

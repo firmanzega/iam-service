@@ -81,7 +81,9 @@
     "configurer",
     "Customizers",
     "newsecret",
-    "Dockerised"
+    "Dockerised",
+    "fzsolution",
+    "lntp"
   ],
   "ignorePaths": [
     "node_modules/**",
