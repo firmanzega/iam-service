@@ -1,5 +1,6 @@
 package id.osprey.iamservice.adapter.rest;
 
+import id.osprey.iamservice.application.mfa.MfaService;
 import id.osprey.iamservice.application.user.UserService;
 import id.osprey.iamservice.adapter.rest.dto.ChangePasswordRequest;
 import id.osprey.iamservice.adapter.rest.dto.CreateUserRequest;
@@ -10,6 +11,7 @@ import id.osprey.iamservice.adapter.rest.dto.ResetPasswordRequest;
 import id.osprey.iamservice.adapter.rest.dto.UpdateUserRequest;
 import id.osprey.iamservice.adapter.rest.dto.UserResponse;
 import id.osprey.iamservice.domain.user.User;
+import id.osprey.iamservice.domain.tenant.TenantContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -38,9 +40,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class UserController {
 
     private final UserService userService;
+    private final MfaService mfaService;
 
-    public UserController(UserService userService) {
+    public UserController(UserService userService,
+                          MfaService mfaService) {
         this.userService = userService;
+        this.mfaService = mfaService;
     }
 
     @Operation(summary = "Daftar pengguna",
@@ -252,5 +257,31 @@ public class UserController {
                                @PathVariable Long id,
                                @Valid @RequestBody ResetPasswordRequest request) {
         userService.resetPassword(id, request.newPassword(), WebMapper.actorId(jwt));
+    }
+
+    @Operation(summary = "Nonaktifkan MFA untuk pengguna lain (ADMIN)",
+            description = """
+                    Hanya untuk peran ADMIN. Menonaktifkan TOTP MFA pada pengguna
+                    target dalam tenant yang sama, mencabut seluruh sesi dan token
+                    refresh miliknya, dan mencatat aksi ke audit log sebagai
+                    MFA_DISABLED_BY_ADMIN. Target pengguna harus login ulang dan
+                    dapat mengaktifkan MFA kembali.
+                    """)
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "MFA dinonaktifkan"),
+            @ApiResponse(responseCode = "400", description = "Isi permintaan tidak valid"),
+            @ApiResponse(responseCode = "401", description = "Belum terautentikasi"),
+            @ApiResponse(responseCode = "403", description = "Peran tidak cukup (butuh ADMIN) atau "
+                    + "pengguna target bukan dalam tenant pemanggil"),
+            @ApiResponse(responseCode = "404", description = "Pengguna tidak ditemukan")
+    })
+    @PostMapping("/{id}/mfa/disable")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasRole('ADMIN')")
+    public void disableMfa(@AuthenticationPrincipal Jwt jwt,
+                           @PathVariable Long id) {
+        Long actorUserId = WebMapper.actorId(jwt);
+        Long tenantId = TenantContext.getTenantId();
+        mfaService.disableMfaForUser(id, tenantId, actorUserId);
     }
 }

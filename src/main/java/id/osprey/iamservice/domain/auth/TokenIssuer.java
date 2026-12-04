@@ -30,6 +30,17 @@ public interface TokenIssuer {
     String issueRefreshToken(User user, UUID sessionId);
 
     /**
+     * Menerbitkan MFA challenge token: JWT stateless berumur pendek (5 menit)
+     * yang diberikan setelah kata sandi benar tetapi akun memiliki MFA aktif.
+     * Token ini TIDAK bisa dipakai sebagai Bearer credential.
+     *
+     * @param user      pemilik akun
+     * @param sessionId sesi yang sedang dibuka
+     * @return challenge token bertanda `token_type=mfa_challenge`
+     */
+    String issueMfaChallenge(User user, java.util.UUID sessionId);
+
+    /**
      * Menghitung sidik jari token mentah untuk disimpan di database.
      */
     String hashToken(String rawToken);

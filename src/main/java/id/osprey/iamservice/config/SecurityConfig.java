@@ -2,9 +2,11 @@ package id.osprey.iamservice.config;
 
 import id.osprey.iamservice.adapter.rest.AuditWriteFreezeFilter;
 import id.osprey.iamservice.adapter.rest.TenantBindingFilter;
+import id.osprey.iamservice.adapter.rest.RevokedAccessTokenFilter;
 import id.osprey.iamservice.adapter.rest.TenantHeaderFilter;
 import id.osprey.iamservice.application.maintenance.MaintenanceState;
 import id.osprey.iamservice.application.tenant.TenantResolver;
+import id.osprey.iamservice.domain.auth.RevokedAccessTokenRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -45,10 +47,13 @@ public class SecurityConfig {
 
     private final IamProperties properties;
     private final TenantResolver tenantResolver;
+    private final RevokedAccessTokenRepository revokedAccessTokenRepository;
 
-    public SecurityConfig(IamProperties properties, TenantResolver tenantResolver) {
+    public SecurityConfig(IamProperties properties, TenantResolver tenantResolver,
+                          RevokedAccessTokenRepository revokedAccessTokenRepository) {
         this.properties = properties;
         this.tenantResolver = tenantResolver;
+        this.revokedAccessTokenRepository = revokedAccessTokenRepository;
     }
 
     @Bean
@@ -69,6 +74,11 @@ public class SecurityConfig {
                 // dengan tenant hasil resolve header. Urutan ini dikunci
                 // terhadap BearerTokenAuthenticationFilter, bukan terhadap
                 // filter yang kebetulan urutannya stabil (lihat ADR-0019).
+                // RevokedAccessTokenFilter checks the JWT jti against the
+                // access token blocklist BEFORE Bearer token validation, so
+                // revoked tokens are rejected early (ADR-0031).
+                .addFilterBefore(new RevokedAccessTokenFilter(revokedAccessTokenRepository,
+                        objectMapper), BearerTokenAuthenticationFilter.class)
                 .addFilterBefore(new TenantHeaderFilter(tenantResolver, securityEventRecorder, objectMapper),
                         BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(new AuditWriteFreezeFilter(maintenanceState,
@@ -84,6 +94,14 @@ public class SecurityConfig {
                         // Endpoint autentikasi harus bisa diakses tanpa token,
                         // karena itulah tujuan token tersebut dibuat.
                         .requestMatchers("/v1/auth/login", "/v1/auth/refresh").permitAll()
+                        // Package B public credential endpoints (ADR-0028, ADR-0029):
+                        // self-registration, forgot-password, and password reset are
+                        // unauthenticated by contract (04-API-SPEC.yaml security: []).
+                        .requestMatchers(
+                                "/v1/auth/register",
+                                "/v1/auth/register/verify",
+                                "/v1/auth/forgot-password",
+                                "/v1/auth/reset-password").permitAll()
                         .requestMatchers("/v1/auth/logout").authenticated()
                         // Daftar dan pencabutan sesi selalu milik pemanggil.
                         // Tanpa aturan ini, permintaan akan jatuh ke
@@ -117,6 +135,18 @@ public class SecurityConfig {
                         // di profil pengembangan, karena di produksi springdoc
                         // dimatikan seluruhnya.
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**").permitAll()
+                        // MFA endpoints require authentication. Login challenge
+                        // (verify after password validation) is handled by
+                        // AuthService; the verify endpoint itself accepts an
+                        // authenticated caller who already passed password.
+                        .requestMatchers(HttpMethod.POST, "/v1/auth/mfa/enroll").authenticated()
+                        // MFA verify accepts either an authenticated caller
+                        // (enrollment) or an unauthenticated caller holding a
+                        // signed MFA challenge token (login challenge). The
+                        // controller enforces which path applies (ADR-0027).
+                        .requestMatchers(HttpMethod.POST, "/v1/auth/mfa/verify").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/v1/auth/mfa/disable").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/v1/auth/mfa/backup-codes").authenticated()
                         // Pengguna boleh mengganti kata sandinya sendiri.
                         // Aturan siapa yang boleh melakukan apa diperiksa lebih
                         // lanjut di level method memakai @PreAuthorize.
@@ -125,6 +155,8 @@ public class SecurityConfig {
                         // Dieksplisitkan di sini supaya tidak bergantung pada fallback anyRequest().
                         // Pembatasan nama role (mis. OPS tidak assignable) ditegakkan di use case.
                         .requestMatchers(HttpMethod.PUT, "/v1/users/*/roles").hasRole("ADMIN")
+                        // Admin dapat menonaktifkan MFA untuk pengguna lain dalam tenant yang sama.
+                        .requestMatchers(HttpMethod.POST, "/v1/users/*/mfa/disable").hasRole("ADMIN")
                         // Daftar pengguna hanya untuk ADMIN dan AUDITOR.
                         // Data pengguna tidak untuk semua pemanggil.
                         .requestMatchers(HttpMethod.GET, "/v1/users").hasAnyRole("ADMIN", "AUDITOR")

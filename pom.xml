@@ -73,6 +73,10 @@
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+        <dependency>
             <!-- Prometheus scrapes the service instead of the service pushing
                  metrics to a collector. The registry is runtime-only because no
                  production code references its classes directly. -->

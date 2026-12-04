@@ -16,10 +16,16 @@ spring:
     # Menambah lokasi migrasi khusus dev yang berisi data contoh.
     # Lokasi ini tidak pernah dipindai pada profil lain, termasuk produksi.
     locations: classpath:db/migration,classpath:db/migration-dev
+    enabled: true
+    validate-on-migrate: true
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5433}/${POSTGRES_DB}
-    username: ${POSTGRES_USER}
-    password: ${POSTGRES_PASSWORD}
+    url: jdbc:postgresql://${POSTGRES_DEV_HOST:192.168.18.200}:${POSTGRES_DEV_PORT:5432}/${POSTGRES_DEV_DB:iam_service_dev}?sslmode=disable
+    username: ${POSTGRES_DEV_USER:iam_dev}
+    password: ${POSTGRES_DEV_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
   jpa:
     hibernate:
       ddl-auto: validate

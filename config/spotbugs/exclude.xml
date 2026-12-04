@@ -118,6 +118,20 @@
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
 
+    <!-- Package B: Spring singleton collaborators injected via constructor. -->
+    <Match><Class name="id.osprey.iamservice.adapter.rest.RevokedAccessTokenFilter"/><Bug pattern="EI_EXPOSE_REP2"/></Match>
+    <Match><Class name="id.osprey.iamservice.adapter.rest.TokenRevocationController"/><Bug pattern="EI_EXPOSE_REP2"/></Match>
+    <Match><Class name="id.osprey.iamservice.application.auth.PasswordResetService"/><Bug pattern="EI_EXPOSE_REP2"/></Match>
+    <Match><Class name="id.osprey.iamservice.application.auth.RegistrationService"/><Bug pattern="EI_EXPOSE_REP2"/></Match>
+    <Match><Class name="id.osprey.iamservice.application.mfa.MfaService"/><Bug pattern="EI_EXPOSE_REP2"/></Match>
+    <Match><Class name="id.osprey.iamservice.config.RateLimitFilter"/><Bug pattern="EI_EXPOSE_REP2"/></Match>
+    <Match><Class name="id.osprey.iamservice.config.SecurityConfig"/><Bug pattern="EI_EXPOSE_REP2"/></Match>
+    <Match><Class name="id.osprey.iamservice.infrastructure.persistence.MfaDevicePersistenceAdapter"/><Bug pattern="EI_EXPOSE_REP2"/></Match>
+    <Match><Class name="id.osprey.iamservice.infrastructure.persistence.PasswordResetTokenPersistenceAdapter"/><Bug pattern="EI_EXPOSE_REP2"/></Match>
+    <Match><Class name="id.osprey.iamservice.infrastructure.persistence.RegistrationInvitePersistenceAdapter"/><Bug pattern="EI_EXPOSE_REP2"/></Match>
+    <Match><Class name="id.osprey.iamservice.infrastructure.persistence.RevokedAccessTokenPersistenceAdapter"/><Bug pattern="EI_EXPOSE_REP2"/></Match>
+    <Match><Class name="id.osprey.iamservice.infrastructure.rate.limit.RedisRateLimiter"/><Bug pattern="EI_EXPOSE_REP2"/></Match>
+
     <!-- Kelompok 2: grafik objek domain dan JPA yang memang dibagi. -->
     <Match>
         <Class name="id.osprey.iamservice.domain.auth.RefreshToken"/>

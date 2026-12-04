@@ -62,6 +62,9 @@ public class DomainException extends RuntimeException {
      */
     public enum Reason {
 
+        /** Data yang diminta tidak ada (generic). */
+        NOT_FOUND(Category.NOT_FOUND),
+
         /** Pengguna yang dimaksud tidak ada. */
         USER_NOT_FOUND(Category.NOT_FOUND),
 
@@ -102,6 +105,9 @@ public class DomainException extends RuntimeException {
 
         /** Nilai unik sudah dipakai, misalnya username atau email. */
         DUPLICATE_RESOURCE(Category.CONFLICT),
+
+        /** Resource already exists or a conflicting state (generic). */
+        CONFLICT(Category.CONFLICT),
 
         /** Role masih dipakai pengguna sehingga tidak boleh dihapus. */
         ROLE_IN_USE(Category.CONFLICT),

@@ -117,9 +117,13 @@ iam:
     # endpoint autentikasi. Tujuannya menahan percobaan login bertubi-tubi.
     max-requests: 20
     window: 1m
-    # Selang pemindaian entri klien yang sudah tidak aktif. Tanpa pemindaian,
-    # satu entri per alamat IP menetap di memori selamanya.
-    cleanup-interval: 10m
+  redis:
+    # Konfigurasi Redis untuk rate limiting terdistribusi. Kosongkan host
+    # (atau biarkan tidak diisi) untuk menonaktifkan Redis; rate limiter
+    # akan fail-open (bolehkan permintaan) saat Redis tidak tersedia.
+    host: ${REDIS_HOST:}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:}
   refresh-token-cleanup:
     # Token yang sudah kedaluwarsa tidak bisa dipakai lagi, tetapi barisnya
     # tetap ada. Pembersihan berkala mencegah tabel refresh_tokens tumbuh

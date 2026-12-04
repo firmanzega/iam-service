@@ -1,5 +1,6 @@
 package id.osprey.iamservice.config;
 
+import id.osprey.iamservice.domain.security.RateLimiter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;
@@ -7,27 +8,24 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class RateLimitFilterTest {
 
-    private static final Instant MULAI = Instant.parse("2026-01-01T10:00:00Z");
-
     private RateLimitFilter filter;
-    private Clock clock;
+    private RateLimiter rateLimiter;
 
     @BeforeEach
     void setUp() {
-        clock = Clock.fixed(MULAI, ZoneOffset.UTC);
-        filter = new RateLimitFilter(properties(), new JsonMapper(), clock);
+        rateLimiter = mock(RateLimiter.class);
+        filter = new RateLimitFilter(properties(), rateLimiter, new JsonMapper());
     }
 
     private IamProperties properties() {
@@ -39,38 +37,29 @@ class RateLimitFilterTest {
                 new IamProperties.RateLimit(3, Duration.ofMinutes(1), Duration.ofMinutes(10)),
                 new IamProperties.RefreshTokenCleanup(true, Duration.ofHours(1)),
                 new IamProperties.SessionCleanup(true, Duration.ofHours(1)),
-                new IamProperties.SecurityRejectionStats(true, Duration.ofDays(30), Duration.ofHours(1)));
+                new IamProperties.SecurityRejectionStats(true, Duration.ofDays(30), Duration.ofHours(1)),
+                null);
     }
 
-    private MockHttpServletResponse callFilter(String uri) throws Exception {
-        return callFilter(filter, uri, "10.0.0.1");
-    }
-
-    private MockHttpServletResponse callFilter(RateLimitFilter target, String uri, String remoteAddr)
-            throws Exception {
+    private MockHttpServletResponse callFilter(String uri, boolean limited) throws Exception {
+        when(rateLimiter.isRateLimited(anyString(), anyString())).thenReturn(limited);
         MockHttpServletRequest request = new MockHttpServletRequest("POST", uri);
-        request.setRemoteAddr(remoteAddr);
+        request.setRemoteAddr("10.0.0.1");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        target.doFilter(request, response, new MockFilterChain());
+        filter.doFilter(request, response, new MockFilterChain());
         return response;
     }
 
     @Test
     void requestsWithinLimit_arePassedThrough() throws Exception {
-        for (int i = 0; i < 3; i++) {
-            MockHttpServletResponse response = callFilter("/v1/auth/login");
-            assertEquals(200, response.getStatus(), "permintaan ke-" + (i + 1) + " seharusnya lolos");
-        }
+        MockHttpServletResponse response = callFilter("/v1/auth/login", false);
+        assertEquals(200, response.getStatus(), "permintaan seharusnya lolos");
     }
 
     @Test
     void requestBeyondLimit_isRejectedWithTooManyRequests() throws Exception {
-        for (int i = 0; i < 3; i++) {
-            callFilter("/v1/auth/login");
-        }
-
-        MockHttpServletResponse response = callFilter("/v1/auth/login");
+        MockHttpServletResponse response = callFilter("/v1/auth/login", true);
 
         assertEquals(429, response.getStatus());
         assertTrue(response.getContentAsString().contains("Too many requests"));
@@ -78,9 +67,8 @@ class RateLimitFilterTest {
 
     @Test
     void differentClientHasItsOwnCounter() throws Exception {
-        for (int i = 0; i < 3; i++) {
-            callFilter("/v1/auth/login");
-        }
+        when(rateLimiter.isRateLimited("10.0.0.1", "/v1/auth/login")).thenReturn(true);
+        when(rateLimiter.isRateLimited("10.0.0.2", "/v1/auth/login")).thenReturn(false);
 
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/v1/auth/login");
         request.setRemoteAddr("10.0.0.2");
@@ -94,76 +82,8 @@ class RateLimitFilterTest {
     @Test
     void requestsOutsideAuthPath_areNotLimited() throws Exception {
         for (int i = 0; i < 10; i++) {
-            MockHttpServletResponse response = callFilter("/v1/users");
+            MockHttpServletResponse response = callFilter("/v1/users", false);
             assertEquals(200, response.getStatus());
-        }
-    }
-
-    @Test
-    void counterIsClearedAfterTheWindowPassed() throws Exception {
-        MutableClock moving = new MutableClock(MULAI);
-        RateLimitFilter local = new RateLimitFilter(properties(), new JsonMapper(), moving);
-
-        for (int i = 0; i < 3; i++) {
-            callFilter(local, "/v1/auth/login", "10.0.0.1");
-        }
-
-        // Majukan jam melewati panjang jendela pada instance yang sama,
-        // supaya yang diuji benar-benar pemangkasan antrean, bukan filter baru.
-        moving.advance(Duration.ofSeconds(61));
-
-        MockHttpServletResponse response = callFilter(local, "/v1/auth/login", "10.0.0.1");
-        assertEquals(200, response.getStatus());
-    }
-
-    @Test
-    void removeStaleClients_dropsOnlyClientsOutsideTheWindow() throws Exception {
-        MutableClock moving = new MutableClock(MULAI);
-        RateLimitFilter local = new RateLimitFilter(properties(), new JsonMapper(), moving);
-
-        callFilter(local, "/v1/auth/login", "10.0.0.1");
-
-        moving.advance(Duration.ofSeconds(30));
-        callFilter(local, "/v1/auth/login", "10.0.0.2");
-
-        // Klien pertama berumur 62 detik, klien kedua 32 detik.
-        moving.advance(Duration.ofSeconds(32));
-        assertEquals(1, local.removeStaleClients(), "hanya klien di luar jendela yang boleh dibuang");
-
-        // Setelah 40 detik lagi, klien kedua juga sudah basi.
-        moving.advance(Duration.ofSeconds(40));
-        assertEquals(1, local.removeStaleClients());
-    }
-
-    /**
-     * Jam yang bisa dimajukan tanpa membuat instance filter baru. Diperlukan
-     * untuk menguji pemangkasan pada objek yang sama.
-     */
-    private static final class MutableClock extends Clock {
-
-        private Instant instant;
-
-        private MutableClock(Instant instant) {
-            this.instant = instant;
-        }
-
-        private void advance(Duration duration) {
-            instant = instant.plus(duration);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return instant;
         }
     }
 }

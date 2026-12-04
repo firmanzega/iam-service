@@ -1,7 +1,9 @@
 package id.osprey.iamservice.application.auth;
 
 import id.osprey.iamservice.application.audit.AuditService;
+import id.osprey.iamservice.application.mfa.MfaService;
 import id.osprey.iamservice.domain.auth.LoginPolicy;
+import id.osprey.iamservice.domain.auth.MfaChallengeVerifier;
 import id.osprey.iamservice.domain.auth.RefreshToken;
 import id.osprey.iamservice.domain.auth.RefreshTokenRepository;
 import id.osprey.iamservice.domain.auth.Session;
@@ -32,6 +34,7 @@ public class AuthService implements TokenRevocationService {
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 
     private static final String AUDIT_LOGIN_SUCCESS = "LOGIN_SUCCESS";
+    private static final String AUDIT_MFA_CHALLENGE_ISSUED = "MFA_CHALLENGE_ISSUED";
     private static final String AUDIT_LOGIN_FAILED = "LOGIN_FAILED";
     private static final String AUDIT_ACCOUNT_LOCKED = "ACCOUNT_LOCKED";
     private static final String AUDIT_TOKEN_REFRESHED = "TOKEN_REFRESHED";
@@ -48,6 +51,7 @@ public class AuthService implements TokenRevocationService {
     private final LoginPolicy loginPolicy;
     private final TokenSettings tokenSettings;
     private final RefreshTokenReuseService refreshTokenReuseService;
+    private final MfaService mfaService;
 
     public AuthService(UserRepository userRepository,
                        RefreshTokenRepository refreshTokenRepository,
@@ -58,7 +62,8 @@ public class AuthService implements TokenRevocationService {
                        AuditService auditService,
                        LoginPolicy loginPolicy,
                        TokenSettings tokenSettings,
-                       RefreshTokenReuseService refreshTokenReuseService) {
+                       RefreshTokenReuseService refreshTokenReuseService,
+                       MfaService mfaService) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.sessionRepository = sessionRepository;
@@ -69,6 +74,7 @@ public class AuthService implements TokenRevocationService {
         this.loginPolicy = loginPolicy;
         this.tokenSettings = tokenSettings;
         this.refreshTokenReuseService = refreshTokenReuseService;
+        this.mfaService = mfaService;
     }
 
     /**
@@ -120,8 +126,68 @@ public class AuthService implements TokenRevocationService {
         // luar filter (misalnya pada pengujian use case).
         Session session = sessionRepository.save(Session.start(user.getId(), user.getTenantId(), deviceLabel, now));
 
+        // MFA (ADR-0027): when the account has TOTP enabled, a correct password
+        // is not enough. Return a short-lived challenge token instead of the
+        // full token pair; the caller must complete it via MFA verify.
+        if (mfaService.isMfaEnabled(user.getId(), tenantId)) {
+            String challengeToken = tokenIssuer.issueMfaChallenge(user, session.getId());
+            auditService.record(user.getId(), AUDIT_MFA_CHALLENGE_ISSUED, user.getId(), null);
+            return TokenPair.mfaChallenge(challengeToken);
+        }
+
         auditService.record(user.getId(), AUDIT_LOGIN_SUCCESS, user.getId(), null);
 
+        return issueTokens(user, session);
+    }
+
+    /**
+     * Completes a login after a successful MFA challenge (ADR-0027).
+     *
+     * The challenge token was issued by {@link #login} after correct password
+     * when the account has MFA enabled. This method validates the challenge
+     * claims against the request tenant, verifies the TOTP code, and only then
+     * issues the full access + refresh token pair.
+     *
+     * @param claims    verified challenge claims (userId, tenantId, sessionId)
+     * @param code      6-digit TOTP code
+     * @param callerTenantId tenant resolved from X-Organization-ID header
+     * @return full token pair
+     * @throws DomainException if tenant binding, code, user, or session is invalid
+     */
+    @Transactional
+    public TokenPair completeMfaLogin(MfaChallengeVerifier.MfaChallengeClaims claims,
+                                      String code, Long callerTenantId) {
+        Long currentTenantId = requireTenantContext();
+
+        if (claims.tenantId() != null && !claims.tenantId().equals(currentTenantId)) {
+            throw new DomainException(
+                    DomainException.Reason.FORBIDDEN_ACTION,
+                    "MFA challenge tenant does not match the request tenant");
+        }
+
+        Long tenantId = claims.tenantId() != null ? claims.tenantId() : currentTenantId;
+        if (!mfaService.verifyLoginCode(claims.userId(), tenantId, code)) {
+            throw new DomainException(
+                    DomainException.Reason.INVALID_CREDENTIALS,
+                    "Invalid TOTP code");
+        }
+
+        Instant now = Instant.now();
+        User user = userRepository.findById(claims.userId(), tenantId)
+                .orElseThrow(() -> new DomainException(
+                        DomainException.Reason.USER_NOT_FOUND, "User not found"));
+        if (!user.isActive() || user.isLocked(now)) {
+            throw new DomainException(
+                    DomainException.Reason.ACCOUNT_INACTIVE,
+                    "Account is no longer active or is locked");
+        }
+
+        Session session = sessionRepository.findById(claims.sessionId(), tenantId)
+                .orElseThrow(() -> new DomainException(
+                        DomainException.Reason.SESSION_NOT_FOUND,
+                        "MFA challenge session not found"));
+
+        auditService.record(user.getId(), AUDIT_LOGIN_SUCCESS, user.getId(), null);
         return issueTokens(user, session);
     }
 
@@ -347,7 +413,7 @@ public class AuthService implements TokenRevocationService {
                 new RefreshToken(user, user.getTenantId(),
                         tokenIssuer.hashToken(refreshToken), session.getId(), expiresAt));
 
-        return new TokenPair(accessToken, refreshToken,
+        return TokenPair.of(accessToken, refreshToken,
                 tokenSettings.accessTokenTtl().toSeconds(), tokenIssuer.roleNames(user));
     }
 

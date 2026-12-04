@@ -10,13 +10,17 @@ import java.util.List;
  * @param tokenType jenis token, selalu "Bearer"
  * @param expiresIn sisa masa berlaku token akses dalam detik
  * @param roles role yang dimiliki pengguna
+ * @param mfaRequired true jika tantangan MFA harus diselesaikan
+ * @param challengeToken token tantangan (hanya saat mfaRequired=true)
  */
 public record TokenResponse(
         String accessToken,
         String refreshToken,
         String tokenType,
         long expiresIn,
-        List<String> roles) {
+        List<String> roles,
+        boolean mfaRequired,
+        String challengeToken) {
 
     // Salinan ini bukan hiasan: tanpa salinan, pemanggil memegang daftar
     // role yang sama dengan objek di dalam layanan. Satu perubahan di sana
@@ -26,6 +30,8 @@ public record TokenResponse(
     }
 
     public static TokenResponse from(TokenPair pair) {
-        return new TokenResponse(pair.accessToken(), pair.refreshToken(), "Bearer", pair.expiresIn(), pair.roles());
+        return new TokenResponse(
+                pair.accessToken(), pair.refreshToken(), "Bearer", pair.expiresIn(), pair.roles(),
+                pair.mfaRequired(), pair.challengeToken());
     }
 }

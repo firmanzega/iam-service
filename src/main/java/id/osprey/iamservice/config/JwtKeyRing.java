@@ -68,6 +68,8 @@ public final class JwtKeyRing {
     private final String previousKeyId;
     private final JwtEncoder encoder;
     private final JwtDecoder decoder;
+    private final SecretKey currentKey;
+    private final String issuer;
 
     public JwtKeyRing(IamProperties properties) {
         IamProperties.Jwt jwt = properties.jwt();
@@ -94,6 +96,8 @@ public final class JwtKeyRing {
 
         this.encoder = encoderFor(currentKey, currentKeyId);
         this.decoder = token -> decode(token, currentDecoder, earlierDecoder);
+        this.currentKey = currentKey;
+        this.issuer = jwt.issuer();
     }
 
     /** Penanda kunci yang sedang dipakai untuk menerbitkan token. */
@@ -109,6 +113,23 @@ public final class JwtKeyRing {
     /** Decoder yang menerima kunci aktif dan, bila ada, kunci sebelumnya. */
     public JwtDecoder decoder() {
         return decoder;
+    }
+
+    /**
+     * Decoder khusus untuk MFA challenge token. Menolak token dengan
+     * `token_type` selain `mfa_challenge`, sehingga challenge token tidak bisa
+     * disalahgunakan sebagai Bearer credential (decoder utama mewajibkan
+     * `token_type=access`).
+     */
+    public JwtDecoder mfaChallengeDecoder() {
+        NimbusJwtDecoder challengeDecoder = NimbusJwtDecoder.withSecretKey(currentKey)
+                .macAlgorithm(MacAlgorithm.HS256)
+                .build();
+        challengeDecoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                JwtValidators.createDefaultWithIssuer(issuer),
+                new JwtClaimValidator<String>(TokenClaims.TOKEN_TYPE,
+                        TokenClaims.PURPOSE_MFA_CHALLENGE::equals)));
+        return challengeDecoder;
     }
 
     private Jwt decode(String token, NimbusJwtDecoder current, NimbusJwtDecoder earlier) {

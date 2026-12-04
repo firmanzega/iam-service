@@ -131,6 +131,43 @@ public class JwtTokenService implements TokenIssuer {
     }
 
     /**
+     * Menerbitkan MFA challenge token. Berumur 5 menit dan membawa klaim
+     * `token_type=mfa_challenge` supaya decoder Bearer (yang mewajibkan
+     * `token_type=access`) menolaknya.
+     *
+     * @param user      pemilik akun yang sedang menjalani tantangan MFA
+     * @param sessionId sesi yang dibuka saat login
+     * @return challenge token
+     */
+    @Override
+    public String issueMfaChallenge(User user, UUID sessionId) {
+        Instant issuedAt = Instant.now();
+        Instant expiresAt = issuedAt.plusSeconds(300); // 5 minutes
+
+        JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
+                .issuer(tokenSettings.issuer())
+                .subject(user.getId().toString())
+                .issuedAt(issuedAt)
+                .expiresAt(expiresAt)
+                .id(UUID.randomUUID().toString())
+                .claim(TokenClaims.TOKEN_TYPE, TokenClaims.PURPOSE_MFA_CHALLENGE)
+                .claim(TokenClaims.PURPOSE, TokenClaims.PURPOSE_MFA_CHALLENGE);
+
+        if (sessionId != null) {
+            claims.claim(TokenClaims.SESSION_ID, sessionId.toString());
+        }
+        if (user.getTenantId() != null) {
+            claims.claim(TokenClaims.TENANT_ID, user.getTenantId().toString());
+        }
+
+        JwsHeader header = JwsHeader.with(MacAlgorithm.HS256)
+                .keyId(keyRing.currentKeyId())
+                .build();
+
+        return jwtEncoder.encode(JwtEncoderParameters.from(header, claims.build())).getTokenValue();
+    }
+
+    /**
      * Menghitung sidik jari SHA-256 dari token mentah. Ini yang disimpan di
      * database, bukan tokennya sendiri.
      */

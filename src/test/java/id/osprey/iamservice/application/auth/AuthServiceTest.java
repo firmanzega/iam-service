@@ -1,7 +1,9 @@
 package id.osprey.iamservice.application.auth;
 
 import id.osprey.iamservice.application.audit.AuditService;
+import id.osprey.iamservice.application.mfa.MfaService;
 import id.osprey.iamservice.domain.auth.LoginPolicy;
+import id.osprey.iamservice.domain.auth.MfaChallengeVerifier;
 import id.osprey.iamservice.domain.auth.RefreshToken;
 import id.osprey.iamservice.domain.auth.RefreshTokenRepository;
 import id.osprey.iamservice.domain.auth.Session;
@@ -37,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -78,6 +81,9 @@ class AuthServiceTest {
     @Mock
     RefreshTokenReuseService refreshTokenReuseService;
 
+    @Mock(lenient = true)
+    MfaService mfaService;
+
     @Spy
     TokenSettings tokenSettings = new TokenSettings(
             "iam-service", Duration.ofMinutes(15), Duration.ofDays(7));
@@ -91,6 +97,8 @@ class AuthServiceTest {
     @BeforeEach
     void setTenantContext() {
         TenantContext.setTenantId(TENANT_ID);
+        // Default: MFA not enrolled. Tests for the MFA path override this.
+        when(mfaService.isMfaEnabled(anyLong(), anyLong())).thenReturn(false);
     }
 
     @org.junit.jupiter.api.AfterEach
@@ -475,5 +483,73 @@ class AuthServiceTest {
         assertEquals(2L, revoked);
         verify(refreshTokenRepository).revokeAllForUser(eq(1L), anyLong(), any(Instant.class));
         verify(sessionRepository).revokeAllForUser(eq(1L), anyLong(), any(Instant.class));
+    }
+
+    // ---------------------------------------------------------------------
+    // BUG-PB-002: MFA must be enforced at login (ADR-0027)
+    // ---------------------------------------------------------------------
+
+    @Test
+    void login_withMfaEnabled_returnsChallengeInsteadOfTokens() {
+        when(userRepository.findByUsernameOrEmail(eq("budi"), eq("budi"), eq(1L)))
+                .thenReturn(Optional.of(user(true, false)));
+        when(passwordEncoder.matches(PASSWORD, HASH)).thenReturn(true);
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        stubSessionSave();
+        when(mfaService.isMfaEnabled(eq(1L), eq(1L))).thenReturn(true);
+        when(tokenIssuer.issueMfaChallenge(any(), any())).thenReturn("challenge-token");
+
+        TokenPair result = authService.login("budi", PASSWORD, "laptop");
+
+        assertTrue(result.mfaRequired());
+        assertEquals("challenge-token", result.challengeToken());
+        assertNull(result.accessToken());
+        assertNull(result.refreshToken());
+        verify(tokenIssuer, never()).issueAccessToken(any(), any());
+        verify(auditService).record(eq(1L), eq("MFA_CHALLENGE_ISSUED"), eq(1L), eq(null));
+    }
+
+    @Test
+    void completeMfaLogin_validCode_issuesFullTokenPair() {
+        User user = user(true, false);
+        Session session = session(SESSION_ID, false);
+        MfaChallengeVerifier.MfaChallengeClaims claims =
+                new MfaChallengeVerifier.MfaChallengeClaims(1L, 1L, SESSION_ID);
+
+        when(mfaService.verifyLoginCode(1L, 1L, "123456")).thenReturn(true);
+        when(userRepository.findById(1L, 1L)).thenReturn(Optional.of(user));
+        when(sessionRepository.findById(SESSION_ID, 1L)).thenReturn(Optional.of(session));
+        stubTokenIssuance();
+
+        TokenPair result = authService.completeMfaLogin(claims, "123456", 1L);
+
+        assertEquals("access-token", result.accessToken());
+        assertEquals("refresh-token", result.refreshToken());
+        assertFalse(result.mfaRequired());
+        verify(auditService).record(eq(1L), eq("LOGIN_SUCCESS"), eq(1L), eq(null));
+    }
+
+    @Test
+    void completeMfaLogin_tenantMismatch_isForbidden() {
+        MfaChallengeVerifier.MfaChallengeClaims claims =
+                new MfaChallengeVerifier.MfaChallengeClaims(1L, 2L, SESSION_ID);
+
+        DomainException ex = assertThrows(DomainException.class,
+                () -> authService.completeMfaLogin(claims, "123456", 1L));
+
+        assertEquals(DomainException.Reason.FORBIDDEN_ACTION, ex.getReason());
+        verify(mfaService, never()).verifyLoginCode(anyLong(), anyLong(), anyString());
+    }
+
+    @Test
+    void completeMfaLogin_wrongCode_throwsInvalidCredentials() {
+        MfaChallengeVerifier.MfaChallengeClaims claims =
+                new MfaChallengeVerifier.MfaChallengeClaims(1L, 1L, SESSION_ID);
+        when(mfaService.verifyLoginCode(1L, 1L, "000000")).thenReturn(false);
+
+        DomainException ex = assertThrows(DomainException.class,
+                () -> authService.completeMfaLogin(claims, "000000", 1L));
+
+        assertEquals(DomainException.Reason.INVALID_CREDENTIALS, ex.getReason());
     }
 }

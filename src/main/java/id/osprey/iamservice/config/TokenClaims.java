@@ -13,6 +13,8 @@ public final class TokenClaims {
     public static final String SESSION_ID = "session_id";
     public static final String TENANT_ID = "tenant_id";
     public static final String TOKEN_TYPE = "token_type";
+    public static final String PURPOSE = "purpose";
+    public static final String PURPOSE_MFA_CHALLENGE = "mfa_challenge";
 
     private TokenClaims() {
     }

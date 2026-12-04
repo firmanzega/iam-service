@@ -20,7 +20,7 @@ import java.util.List;
 @ConfigurationProperties(prefix = "iam")
 public record IamProperties(Jwt jwt, Cors cors, Login login, RateLimit rateLimit,
                             RefreshTokenCleanup refreshTokenCleanup, SessionCleanup sessionCleanup,
-                            SecurityRejectionStats securityRejectionStats) {
+                            SecurityRejectionStats securityRejectionStats, Redis redis) {
 
     /**
      * @param secret kunci penanda tangan HMAC, panjang minimal 32 byte.
@@ -89,5 +89,13 @@ public record IamProperties(Jwt jwt, Cors cors, Login login, RateLimit rateLimit
      * @param interval selang antar pembersihan.
      */
     public record SecurityRejectionStats(boolean enabled, Duration retention, Duration interval) {
+    }
+
+    /**
+     * @param host Redis host (blank = Redis not configured, rate limiter fails open)
+     * @param port Redis port
+     * @param password Redis password (optional)
+     */
+    public record Redis(String host, int port, String password) {
     }
 }
